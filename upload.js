@@ -1,0 +1,251 @@
+/* Upload Data screen: Excel upload into a master list, and the one-time copy from the old AppSheet file. */
+(function () {
+  'use strict';
+  const { api, S, $, esc, icon, toast, setTitle, loadXlsx, fmtNum, todayIso, isAdmin } = window.TM;
+  const LISTS = ['Vehicles', 'Drivers', 'Vendors', 'Bunks', 'OTSlabs'];
+  const norm = s => String(s === undefined || s === null ? '' : s).toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]/g, '');
+  const U = { tab: 'Vehicles', file: null, rows: null, check: null, old: null };
+
+  TM.pages.upload = function (tab) {
+    if (!isAdmin()) { location.hash = '#/home'; return; }
+    if (tab && LISTS.includes(tab)) { U.tab = tab; U.rows = null; U.check = null; }
+    setTitle('Upload Data', 'Uploads');
+    $('#content').innerHTML = '<div class="stack">' +
+      '<div class="card card-pad"><h3 class="sec-title">' + icon('history') + 'Copy from the old AppSheet app<small>One time, masters now; history in the later phases</small></h3>' +
+      '<div class="up-steps" style="margin-bottom:16px">' +
+      step(1, 'Download the old sheet', 'Open "Otto Transport App" in Google Sheets > File > Download > Microsoft Excel (.xlsx).') +
+      step(2, 'Choose the file here', 'The app reads the Vehicle, Driver and vendor names (Maintenance, Tyre, Battery tabs) and converts them.') +
+      step(3, 'Check, then copy', 'Nothing is saved until you click Copy. Running it again only updates what changed.') + '</div>' +
+      '<div class="up-form"><label class="drop" id="oldDrop">' + icon('upload') + '<div><b>Choose "Otto Transport App.xlsx"</b><br><small>or drop it here</small></div><input type="file" id="oldFile" accept=".xlsx,.xls" hidden></label></div>' +
+      '<div id="oldBody" style="margin-top:16px"></div></div>' +
+
+      '<div class="card card-pad"><h3 class="sec-title">' + icon('sheet') + 'Upload an Excel file into a list<small>New rows are added; rows with the same key are updated</small></h3>' +
+      '<div class="up-form" style="margin-bottom:14px"><label class="field"><span>List</span><select id="upTab">' + LISTS.map(t => '<option value="' + t + '"' + (t === U.tab ? ' selected' : '') + '>' + esc(S.schema[t].title) + '</option>').join('') + '</select></label>' +
+      '<button class="btn" id="tplBtn">' + icon('download') + 'Download template</button></div>' +
+      '<div class="map-note" id="keyNote"></div>' +
+      '<div class="up-form" style="margin-top:12px"><label class="drop" id="upDrop">' + icon('upload') + '<div><b>Choose the filled Excel file</b><br><small>.xlsx, .xls or .csv - first sheet is read</small></div><input type="file" id="upFile" accept=".xlsx,.xls,.csv" hidden></label></div>' +
+      '<div id="upBody" style="margin-top:16px"></div></div>' +
+
+      '<div class="card"><div class="card-pad" style="padding-bottom:0"><h3 class="sec-title">' + icon('history') + 'Recent uploads</h3></div><div id="logBody"></div></div>' +
+      '</div>';
+    $('#upTab').onchange = e => { U.tab = e.target.value; U.rows = null; U.check = null; $('#upBody').innerHTML = ''; keyNote(); };
+    $('#tplBtn').onclick = () => template(U.tab);
+    wireDrop('upDrop', 'upFile', readUpload);
+    wireDrop('oldDrop', 'oldFile', readOld);
+    keyNote(); drawLog();
+    if (U.old) drawOld();
+  };
+  const step = (n, t, s) => '<div class="up-step"><span class="up-num">' + n + '</span><div><strong>' + esc(t) + '</strong><small>' + esc(s) + '</small></div></div>';
+  function wireDrop(dropId, inputId, fn) {
+    const d = $('#' + dropId), inp = $('#' + inputId);
+    inp.onchange = () => { if (inp.files[0]) fn(inp.files[0]); inp.value = ''; };
+    d.addEventListener('dragover', e => { e.preventDefault(); d.classList.add('over'); });
+    d.addEventListener('dragleave', () => d.classList.remove('over'));
+    d.addEventListener('drop', e => { e.preventDefault(); d.classList.remove('over'); if (e.dataTransfer.files[0]) fn(e.dataTransfer.files[0]); });
+  }
+  const upCols = t => S.schema[t].cols.filter(c => !['id', 'audit', 'hidden'].includes(c.t));
+  function keyNote() {
+    const def = S.schema[U.tab], key = def.key && def.cols.find(c => c.k === def.key);
+    $('#keyNote').innerHTML = key ? 'Rows are matched by <b>' + esc(key.label) + '</b>: a row with a ' + esc(key.label.toLowerCase()) + ' that is already saved updates it (empty cells keep the saved value); a new one is added.'
+      : 'Every row in the file is added as a new ' + esc(TM.singular(U.tab)) + '.';
+  }
+
+  // ------------------------------------------------------------ template
+  async function template(t) {
+    try {
+      const X = await loadXlsx(), def = S.schema[t], cols = upCols(t);
+      const head = cols.map(c => c.label + (c.req ? ' *' : ''));
+      const ws = X.utils.aoa_to_sheet([head]);
+      ws['!cols'] = head.map(h => ({ wch: Math.max(14, h.length + 4) }));
+      head.forEach((h, i) => { ws[X.utils.encode_cell({ r: 0, c: i })].s = { font: { bold: true, color: { rgb: '0B2014' } }, fill: { fgColor: { rgb: 'F8A51A' } } }; });
+      const help = [['Column', 'Required', 'What to fill']].concat(cols.map(c => [c.label, c.req ? 'Yes' : '',
+        [c.t === 'select' || c.t === 'multi' ? 'One of: ' + c.options.join(' / ') + (c.t === 'multi' ? ' (several allowed, comma separated)' : '') : '',
+          c.t === 'date' ? 'Date, e.g. 31-12-2026' : '', c.t === 'time' ? 'Time, e.g. 22:30' : '', c.t === 'int' ? 'Whole number' : '', c.t === 'num' ? 'Number' : '',
+          c.t === 'bool' ? 'Active or Inactive (empty = Active)' : '', c.k === def.key ? 'Used to find an existing row' : '', c.hint || ''].filter(Boolean).join('. ')]));
+      const hs = X.utils.aoa_to_sheet(help);
+      hs['!cols'] = [{ wch: 28 }, { wch: 10 }, { wch: 90 }];
+      ['A1', 'B1', 'C1'].forEach(a => { hs[a].s = { font: { bold: true, color: { rgb: '0B2014' } }, fill: { fgColor: { rgb: 'F8A51A' } } }; });
+      const wb = X.utils.book_new();
+      X.utils.book_append_sheet(wb, ws, def.title.slice(0, 30));
+      X.utils.book_append_sheet(wb, hs, 'How to fill');
+      X.writeFile(wb, def.title + ' - upload template.xlsx');
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // ------------------------------------------------------------ upload into a list
+  async function readUpload(file) {
+    const body = $('#upBody');
+    body.innerHTML = '<div class="loading" style="padding:20px">' + icon('loader') + 'Reading ' + esc(file.name) + '...</div>';
+    try {
+      const X = await loadXlsx(), wb = X.read(await file.arrayBuffer(), { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const grid = X.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true, blankrows: false });
+      const cols = upCols(U.tab);
+      const hr = grid.findIndex(r => r.filter(x => matchCol(cols, x)).length >= 1);
+      if (hr < 0) throw new Error('No known column headings were found in the first sheet. Download the template to see the headings.');
+      const map = grid[hr].map(h => matchCol(cols, h));
+      const used = [...new Set(map.filter(Boolean).map(c => c.label))], ignored = grid[hr].filter((h, i) => String(h).trim() && !map[i]);
+      const rows = [];
+      for (let r = hr + 1; r < grid.length; r++) {
+        const o = { __line: r + 1 }; let any = false;
+        map.forEach((c, i) => { if (c && String(grid[r][i]).trim() !== '') { o[c.k] = grid[r][i]; any = true; } });
+        if (any) rows.push(o);
+      }
+      if (!rows.length) throw new Error('The file has headings but no rows.');
+      U.file = file.name; U.rows = rows;
+      const missingReq = cols.filter(c => c.req && !map.includes(c)).map(c => c.label);
+      body.innerHTML = '<p class="map-note"><b>' + fmtNum(rows.length) + ' rows</b> found in "' + esc(file.name) + '". Columns used: ' + used.map(esc).join(', ') + '.' +
+        (ignored.length ? ' Not used: ' + ignored.map(esc).join(', ') + '.' : '') + (missingReq.length ? '<br><span style="color:var(--bad)">Required column(s) missing: ' + missingReq.map(esc).join(', ') + ' (only fine if every row already exists).</span>' : '') + '</p><div id="upCheck"></div>';
+      await runCheck('upCheck', U.tab, rows, file.name, () => { U.rows = null; });
+    } catch (e) { body.innerHTML = '<div class="form-error">' + esc(e.message) + '</div>'; }
+  }
+  function matchCol(cols, h) {
+    const n = norm(h); if (!n) return null;
+    return cols.find(c => norm(c.label) === n || norm(c.k) === n) || null;
+  }
+
+  // Checks the rows on the server (nothing saved), shows the result and offers the import button.
+  async function runCheck(boxId, tab, rows, fileName, onDone) {
+    const box = $('#' + boxId);
+    box.innerHTML = '<div class="loading" style="padding:16px">' + icon('loader') + 'Checking ' + fmtNum(rows.length) + ' rows...</div>';
+    try {
+      const r = await api('/api/import', { tab, rows, dryRun: true, fileName });
+      const c = r.counts, todo = c.new + c.update;
+      box.innerHTML = counts(c) + errorsTable(r.results, tab) +
+        '<div class="up-form" style="margin-top:14px">' + (todo ? '<button class="btn btn-primary" id="' + boxId + 'Go">' + icon('check') + 'Save ' + fmtNum(todo) + ' row' + (todo === 1 ? '' : 's') + ' to ' + esc(S.schema[tab].title) + '</button>' : '<span class="pill good">Nothing new to save</span>') +
+        (c.error ? '<span class="muted" style="font-size:13px">Rows with problems are skipped. Fix them in the file and upload it again.</span>' : '') + '</div>';
+      const go = $('#' + boxId + 'Go');
+      if (go) go.onclick = async () => {
+        go.disabled = true; go.innerHTML = icon('loader', 'spin-i') + 'Saving...';
+        try {
+          const s = await api('/api/import', { tab, rows, dryRun: false, fileName });
+          S.data[tab] = s.rows;
+          box.innerHTML = counts(s.counts, true) + '<p class="map-note" style="margin-top:10px">' + icon('check') + ' Saved: ' + fmtNum(s.counts.new) + ' added, ' + fmtNum(s.counts.update) + ' updated' + (s.counts.error ? ', ' + fmtNum(s.counts.error) + ' skipped' : '') + '. <a href="#/m/' + tab + '">Open ' + esc(S.schema[tab].title) + '</a></p>';
+          toast(S.schema[tab].title + ': ' + s.counts.new + ' added, ' + s.counts.update + ' updated.');
+          await refreshLog();
+          if (onDone) onDone(s);
+        } catch (e) { toast(e.message, true); go.disabled = false; go.innerHTML = icon('check') + 'Try again'; }
+      };
+      return r;
+    } catch (e) { box.innerHTML = '<div class="form-error">' + esc(e.message) + '</div>'; return null; }
+  }
+  function counts(c, done) {
+    return '<div class="counts"><div class="c-new"><b>' + fmtNum(c.new) + '</b><span>' + (done ? 'Added' : 'New') + '</span></div><div class="c-update"><b>' + fmtNum(c.update) + '</b><span>' + (done ? 'Updated' : 'Will update') + '</span></div>' +
+      '<div><b>' + fmtNum(c.same) + '</b><span>Already the same</span></div><div class="c-error"><b>' + fmtNum(c.error) + '</b><span>' + (done ? 'Skipped' : 'Problems') + '</span></div></div>';
+  }
+  function errorsTable(results, tab) {
+    const bad = results.filter(r => r.status === 'error');
+    if (!bad.length) return '';
+    return '<h4 style="margin:16px 0 8px;font-size:13px">Rows with problems' + (bad.length > 50 ? ' (first 50 of ' + bad.length + ')' : '') + '</h4><div class="table-wrap"><table class="grid"><thead><tr><th class="num">Row in file</th><th>Problem</th></tr></thead><tbody>' +
+      bad.slice(0, 50).map(r => '<tr><td class="num">' + r.line + '</td><td><ul class="err-list">' + r.errors.map(e => '<li>' + esc(e) + '</li>').join('') + '</ul></td></tr>').join('') + '</tbody></table></div>';
+  }
+
+  // ------------------------------------------------------------ recent uploads
+  async function refreshLog() { try { const r = await api('/api/data'); S.imports = r.imports || []; drawLog(); } catch (e) { /* the list just stays as it was */ } }
+  function drawLog() {
+    const l = S.imports || [];
+    $('#logBody').innerHTML = l.length ? '<div class="table-wrap"><table class="grid cards"><thead><tr><th>When</th><th>List</th><th>File</th><th class="num">Added</th><th class="num">Updated</th><th class="num">Skipped</th><th>By</th></tr></thead><tbody>' +
+      l.map(r => '<tr><td>' + esc(r.ImportedAt) + '</td><td>' + esc((S.schema[r.Tab] || {}).title || r.Tab) + '</td><td>' + esc(r.FileName || '-') + '</td><td class="num">' + fmtNum(r.Added) + '</td><td class="num">' + fmtNum(r.Updated) + '</td><td class="num">' + fmtNum(r.Skipped) + '</td><td>' + esc(r.ImportedBy) + '</td></tr>').join('') + '</tbody></table></div>'
+      : '<div class="empty" style="padding:24px">' + icon('database') + '<p>No uploads yet.</p></div>';
+    TM.labelCells($('#logBody'));
+  }
+
+  // ------------------------------------------------------------ old AppSheet file
+  // Old tab -> what happens with it. "later" tabs are copied when their screens are built.
+  const LATER = { 'Trip Sheet': 'Phase 2 (Trips)', 'Maintenance': 'Phase 3 (Maintenance bills; vendor names are taken now)', 'Cleaning': 'Phase 4 (Bus cleaning + alcohol check)', 'General Checkup': 'Phase 3 (service history)',
+    'Tyre': 'Phase 5 (Tyres; vendor names are taken now)', 'Tyre Change': 'Phase 5 (Tyre fitting)', 'Rebutton Bills': 'Phase 5 (Retreads; vendor names are taken now)', 'Rebutton': 'Phase 5 (Retreads)',
+    'Battery': 'Phase 5 (Batteries; vendor names are taken now)', 'Battery Change': 'Phase 5 (Battery changes)', 'OT Slab': 'Enter the slabs in Masters > OT Slabs (the old tab is a free layout)' };
+  const up = s => String(s === undefined || s === null ? '' : s).trim().replace(/\s+/g, ' ').toUpperCase();
+  const title = s => String(s || '').toLowerCase().replace(/\b[a-z]/g, m => m.toUpperCase());
+
+  async function readOld(file) {
+    const body = $('#oldBody');
+    body.innerHTML = '<div class="loading" style="padding:20px">' + icon('loader') + 'Reading ' + esc(file.name) + ' (the trip sheet is large, this can take a few seconds)...</div>';
+    try {
+      const X = await loadXlsx();
+      const buf = await file.arrayBuffer();
+      const names = X.read(buf, { type: 'array', bookSheets: true }).SheetNames;
+      if (!names.includes('Vehicle') || !names.includes('Driver')) throw new Error('This does not look like the old "Otto Transport App" file: it has no "Vehicle" and "Driver" tabs.');
+      const want = ['Vehicle', 'Driver', 'Maintenance', 'Tyre', 'Rebutton Bills', 'Battery'].filter(n => names.includes(n));
+      const wb = X.read(buf, { type: 'array', sheets: want });
+      const rows = n => wb.Sheets[n] ? X.utils.sheet_to_json(wb.Sheets[n], { defval: '', raw: true }) : [];
+      U.old = { file: file.name, names, targets: [
+        { tab: 'Vehicles', from: 'Vehicle', rows: convVehicles(rows('Vehicle')) },
+        { tab: 'Drivers', from: 'Driver', rows: convDrivers(rows('Driver')) },
+        { tab: 'Vendors', from: 'Maintenance, Tyre, Rebutton Bills, Battery (vendor names)', rows: convVendors(rows),
+          note: 'Many shops are spelt in several ways. Recommended: "Download to clean", merge the duplicates in Excel (delete the extra rows), then upload the file below into Vendors', clean: true },
+      ] };
+      drawOld();
+    } catch (e) { body.innerHTML = '<div class="form-error">' + esc(e.message) + '</div>'; }
+  }
+  function drawOld() {
+    const o = U.old, body = $('#oldBody');
+    const later = o.names.filter(n => LATER[n]);
+    body.innerHTML = '<p class="map-note">File: <b>' + esc(o.file) + '</b>. Copy the lists in this order; each one is checked first.</p><div class="app-tabs">' +
+      o.targets.map((t, i) => '<div class="app-tab" id="ot' + i + '"><span class="tile-ico">' + icon(S.schema[t.tab].icon) + '</span><div class="what"><strong>' + esc(S.schema[t.tab].title) + ' - ' + fmtNum(t.rows.length) + ' rows</strong><small>From the old "' + esc(t.from) + '" tab' + (t.note ? '. ' + esc(t.note) : '') + '</small></div>' +
+        (t.clean ? '<button class="btn" data-clean="' + i + '">' + icon('download') + 'Download to clean</button>' : '') +
+        '<button class="btn" data-check="' + i + '">' + icon('search') + (t.clean ? 'Check as is' : 'Check') + '</button><div style="flex-basis:100%" id="otBox' + i + '"></div></div>').join('') +
+      later.map(n => '<div class="app-tab later"><span class="tile-ico" style="background:var(--g-100);color:var(--g-500)">' + icon('clock') + '</span><div class="what"><strong>' + esc(n) + '</strong><small>' + esc(LATER[n]) + '</small></div></div>').join('') + '</div>';
+    body.querySelectorAll('[data-clean]').forEach(b => b.onclick = () => vendorCleanFile(o.targets[Number(b.dataset.clean)].rows));
+    body.querySelectorAll('[data-check]').forEach(b => b.onclick = () => {
+      const i = Number(b.dataset.check), t = o.targets[i];
+      b.hidden = true;
+      runCheck('otBox' + i, t.tab, t.rows, o.file + ' (' + t.from + ')', () => $('#ot' + i).classList.add('done'));
+    });
+  }
+  // "BUS - EICHER" -> Bus + EICHER; "GV - AL DOST" -> Goods Vehicle + ASHOK LEYLAND DOST; "BIKE - SHINE" -> Two Wheeler.
+  const TYPE_MAP = { BUS: 'Bus', CAR: 'Car', GV: 'Goods Vehicle', BIKE: 'Two Wheeler' };
+  function convVehicles(list) {
+    return list.map((r, i) => ({ r, line: i + 2 })).filter(x => { const no = up(x.r['Vehicle No']); return no && !/^ALL\b/.test(no); }).map(({ r, line }) => {
+      const t = up(r['Type of Vehicle']), m = t.match(/^([A-Z]+)\s*-\s*(.*)$/);
+      let type = 'Other', make = t;
+      if (m && TYPE_MAP[m[1]]) { type = TYPE_MAP[m[1]]; make = m[2]; }
+      else if (TYPE_MAP[t]) { type = TYPE_MAP[t]; make = ''; }
+      make = make.replace(/^AL\b/, 'ASHOK LEYLAND');
+      const km = Number(String(r['Current KM']).replace(/,/g, ''));
+      return { __line: line, VehicleNo: up(r['Vehicle No']).replace(/\s+/g, ''), VehicleType: type, MakeModel: make, OpeningKM: km > 0 ? Math.round(km) : '', Active: 'Yes' };
+    });
+  }
+  function convDrivers(list) {
+    return list.map((r, i) => ({ r, line: i + 2 })).filter(x => up(x.r['Driver Name']) || up(x.r['Employee ID'])).map(({ r, line }) => {
+      const cat = up(r['License Category']);
+      return { __line: line, EmployeeID: up(r['Employee ID']), DriverName: up(r['Driver Name']), LicenceNo: up(r['License No']),
+        LicenceType: /HEAVY|HTV|HGV|TRANS/.test(cat) ? 'Heavy' : /LMV|LIGHT/.test(cat) ? 'Light (LMV)' : /MC|TWO|BIKE/.test(cat) ? 'Two Wheeler' : cat ? 'Other' : '',
+        LicenceExpiry: r['License Expiry Date'], StayType: /HOSTEL/.test(up(r.Type)) ? 'Hostel' : up(r.Type) ? 'Dayscholar' : '', Active: 'Yes' };
+    });
+  }
+  function convVendors(rows) {
+    const map = new Map();
+    const add = (r, use) => {
+      const n = up(r['Vendor Name']); if (!n || n.length < 2) return;
+      const k = n.replace(/[^A-Z0-9]/g, ''), v = map.get(k) || { name: n, uses: new Set(), bills: 0, last: '' };
+      const d = TM.fmtDate(isoOf(r['Bill Date'] || r['Bill date']));
+      v.uses.add(use); v.bills++; if (d && (!v.last || d.split('-').reverse().join('') > v.last.split('-').reverse().join(''))) v.last = d;
+      map.set(k, v);
+    };
+    rows('Maintenance').forEach(r => add(r, 'Maintenance'));
+    rows('Tyre').forEach(r => add(r, 'Tyres'));
+    rows('Rebutton Bills').forEach(r => add(r, 'Tyres'));
+    rows('Battery').forEach(r => add(r, 'Batteries'));
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name)).map((v, i) => ({ __line: i + 2, VendorName: v.name, UsedFor: ['Maintenance', 'Tyres', 'Batteries'].filter(u => v.uses.has(u)).join(', '), Active: 'Yes', _bills: v.bills, _last: v.last }));
+  }
+  // Excel serial or dd/mm/yyyy text -> yyyy-mm-dd (only for the "last bill" column of the clean-up file).
+  function isoOf(v) {
+    if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+    const m = String(v || '').match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/);
+    return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : '';
+  }
+  // The old vendor names have many spellings of the same shop. This file lets Mari merge them in Excel first,
+  // then upload the cleaned file with "Upload an Excel file into a list" > Vendors.
+  async function vendorCleanFile(list) {
+    try {
+      const X = await loadXlsx();
+      const head = ['Vendor / supplier name', 'Used for', 'Bills in old app', 'Last bill date'];
+      const ws = X.utils.aoa_to_sheet([head].concat(list.map(v => [v.VendorName, v.UsedFor, v._bills, v._last])));
+      ws['!cols'] = [{ wch: 55 }, { wch: 28 }, { wch: 16 }, { wch: 16 }];
+      head.forEach((h, i) => { ws[X.utils.encode_cell({ r: 0, c: i })].s = { font: { bold: true, color: { rgb: '0B2014' } }, fill: { fgColor: { rgb: 'F8A51A' } } }; });
+      const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Vendors');
+      X.writeFile(wb, 'Vendors from old app - to clean ' + todayIso() + '.xlsx');
+    } catch (e) { toast(e.message, true); }
+  }
+})();

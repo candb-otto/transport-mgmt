@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Transport Management | Otto</title>
+  <link rel="icon" href="img/otto-logo.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+  <!-- ============ Login ============ -->
+  <section id="auth" class="auth" hidden>
+    <div class="auth-brand">
+      <div class="brand-body">
+        <span class="eyebrow">Otto Clothing · Transport</span>
+        <h1>Transport Management System</h1>
+        <p class="lead">Trips, fuel, maintenance, tyres, drivers and documents in one place, with vehicle-wise and driver-wise cost and performance.</p>
+        <ul class="brand-points">
+          <li><span class="bp-ico" data-icon="bus"></span>Vehicle cost per km and running km</li>
+          <li><span class="bp-ico" data-icon="idCard"></span>Driver scorecard, OT and cleaning payments</li>
+          <li><span class="bp-ico" data-icon="bell"></span>Alerts before documents and licences expire</li>
+        </ul>
+      </div>
+      <p class="brand-foot">Data is kept in the company Google Sheet.</p>
+    </div>
+    <div class="auth-panel">
+      <form id="loginForm" class="auth-card" autocomplete="on" novalidate>
+        <img class="cb" src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond">
+        <h2>Sign in</h2>
+        <p class="muted">Use the username and password given by your Super Admin.</p>
+        <label class="field"><span>Username</span>
+          <div class="input-icon"><span data-icon="user"></span><input name="username" autocomplete="username" autocapitalize="off" required autofocus></div>
+        </label>
+        <label class="field"><span>Password</span>
+          <div class="input-icon"><span data-icon="lock"></span><input name="password" type="password" autocomplete="current-password" required>
+            <button type="button" class="eye" data-eye title="Show password"><span data-icon="eye"></span></button></div>
+        </label>
+        <div class="form-error" id="loginError" hidden></div>
+        <button class="btn btn-primary btn-block" type="submit"><span data-icon="login"></span>Sign in</button>
+        <p class="muted forgot">Forgot your password? Ask your Super Admin to reset it from the Users screen.</p>
+      </form>
+
+      <form id="pwForm" class="auth-card" hidden novalidate>
+        <img class="cb" src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond">
+        <h2>Set a new password</h2>
+        <p class="muted" id="pwIntro">Please choose your own password before you continue.</p>
+        <label class="field"><span>Current (temporary) password</span>
+          <div class="input-icon"><span data-icon="lock"></span><input name="oldPassword" type="password" autocomplete="current-password" required></div></label>
+        <label class="field"><span>New password (at least 8 characters)</span>
+          <div class="input-icon"><span data-icon="key"></span><input name="newPassword" type="password" autocomplete="new-password" required></div></label>
+        <label class="field"><span>Type the new password again</span>
+          <div class="input-icon"><span data-icon="key"></span><input name="confirm" type="password" autocomplete="new-password" required></div></label>
+        <div class="form-error" id="pwError" hidden></div>
+        <button class="btn btn-primary btn-block" type="submit"><span data-icon="check"></span>Save password</button>
+        <button class="btn btn-ghost btn-block" type="button" data-logout>Log out</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ============ App ============ -->
+  <div id="app" class="app" hidden>
+    <aside class="sidebar" id="sidebar">
+      <div class="side-head">
+        <div class="side-logo"><span data-icon="bus"></span></div>
+        <div class="side-title"><strong>Transport</strong><small>Otto Clothing</small></div>
+      </div>
+      <nav class="side-nav" id="sideNav"></nav>
+      <div class="side-foot">
+        <div class="side-powered"><span>Powered by</span><img src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond"></div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="icon-btn menu-toggle" id="menuToggle" title="Expand menu" aria-label="Expand or collapse menu"><span data-icon="menu"></span></button>
+        <div class="top-title"><span class="crumb" id="crumb"></span><h1 id="pageTitle">Dashboard</h1></div>
+        <img class="top-cb" src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond">
+        <div class="top-actions">
+          <button class="icon-btn" id="refreshBtn" title="Reload from the Google Sheet"><span data-icon="refresh"></span></button>
+          <div class="user-menu">
+            <button class="user-btn" id="userBtn"><span class="avatar" id="avatar"></span><span class="user-name" id="userName"></span><span data-icon="chevronDown"></span></button>
+            <div class="menu" id="userMenu" hidden>
+              <div class="menu-head"><strong id="menuName"></strong><small id="menuRole"></small></div>
+              <button data-action="changePw"><span data-icon="key"></span>Change password</button>
+              <button data-logout><span data-icon="logout"></span>Log out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+      <div class="banner" id="banner" hidden></div>
+      <main class="content" id="content"></main>
+    </div>
+    <div class="scrim" id="scrim" hidden></div>
+  </div>
+
+  <!-- Drawer (add / edit) and dialog -->
+  <div class="drawer-wrap" id="drawerWrap" hidden>
+    <div class="drawer-scrim" data-close></div>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+      <header class="drawer-head"><div><small id="drawerKicker"></small><h2 id="drawerTitle"></h2></div><button class="icon-btn" data-close title="Close"><span data-icon="x"></span></button></header>
+      <form id="drawerForm" class="drawer-body" novalidate></form>
+      <footer class="drawer-foot" id="drawerFoot"></footer>
+    </aside>
+  </div>
+  <div class="dialog-wrap" id="dialogWrap" hidden><div class="dialog" id="dialog" role="alertdialog" aria-modal="true"></div></div>
+  <div class="toasts" id="toasts"></div>
+
+  <script src="app.js"></script>
+  <script src="upload.js"></script>
+</body>
+</html>
