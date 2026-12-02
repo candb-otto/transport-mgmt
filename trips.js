@@ -60,18 +60,20 @@
       '<label class="field span-2"><span>Route (from - to)<i class="req">*</i></span><input class="input" name="Route" list="routeList" placeholder="e.g. PUDHUPATTU TO OTTO" style="text-transform:uppercase"><datalist id="routeList"></datalist></label>' +
       '<label class="field"><span>Start km<i class="req">*</i></span><input class="input" type="number" inputmode="decimal" step="any" name="StartKM"><small id="lastHint">&nbsp;</small></label>' +
       '<label class="field"><span>End km<i class="req">*</i></span><input class="input" type="number" inputmode="decimal" step="any" name="EndKM"><small id="runHint">&nbsp;</small></label>' +
-      '<label class="field" id="paxField" hidden><span>Passengers (head count)</span><input class="input" type="number" inputmode="numeric" step="1" min="0" name="Passengers"></label>' +
+      '<label class="field" id="paxField" hidden><span>Passengers (head count)<i class="req">*</i></span><input class="input" type="number" inputmode="numeric" step="1" min="0" name="Passengers"></label>' +
       '<label class="field span-2"><span>Remarks</span><input class="input" name="Remarks" placeholder="Optional"></label>' +
       '<div class="form-error span-all" id="tripErr" hidden></div>' +
       '<div class="span-all trip-actions"><button class="btn btn-primary" type="submit" id="tripSave">' + icon('check') + 'Save trip</button><button class="btn btn-ghost" type="button" id="tripClear">Clear</button></div></form>';
     const f = $('#tripForm');
+    TM.searchSelect(f.VehicleID, 'Search vehicle number or model');
+    TM.searchSelect(f.DriverID, 'Search driver name or employee ID');
     const onVehicle = (setStart) => {
       const id = f.VehicleID.value, v = vehOf(id), last = m.last[id];
       $('#paxField').hidden = !v || v.VehicleType !== 'Bus';
       const own = (m.routes[id] || []), all = m.allRoutes.filter(r => !own.includes(r));
       $('#routeList').innerHTML = own.concat(all).map(r => '<option value="' + esc(r) + '">').join('');
       if (setStart) f.StartKM.value = last ? last.km : '';
-      if (setStart && !f.DriverID.value && m.driver[id] && drvOf(m.driver[id]) && drvOf(m.driver[id]).Active !== 'No') f.DriverID.value = m.driver[id];
+      if (setStart && !f.DriverID.value && m.driver[id] && drvOf(m.driver[id]) && drvOf(m.driver[id]).Active !== 'No') { f.DriverID.value = m.driver[id]; f.DriverID._ss.sync(); }
       $('#lastHint').innerHTML = !id ? '&nbsp;' : last ? (last.from === 'opening' ? 'Opening km of this vehicle: ' + fmtNum(last.km) : 'Last end km ' + fmtNum(last.km) + ' on ' + esc(fmtDate(last.d))) : 'No trip yet and no opening km: type the odometer reading';
       onKm();
     };
@@ -90,14 +92,14 @@
     $('#tripClear').onclick = () => drawForm({ Date: f.Date.value });
     f.onsubmit = ev => { ev.preventDefault(); saveTrip(f, false); };
     if (k.VehicleID) onVehicle(true);
-    (k.VehicleID ? f.Route : f.VehicleID).focus();
+    if (k.VehicleID) f.Route.focus(); else f.VehicleID._ss && f.VehicleID.parentNode.querySelector('.ss-btn').focus();
   }
 
   async function saveTrip(f, confirm) {
     const err = $('#tripErr'), b = $('#tripSave');
     err.hidden = true;
     const row = { Date: f.Date.value, VehicleID: f.VehicleID.value, DriverID: f.DriverID.value, Route: f.Route.value, StartKM: f.StartKM.value, EndKM: f.EndKM.value, Passengers: $('#paxField').hidden ? '' : f.Passengers.value, Remarks: f.Remarks.value };
-    const miss = [['Date', 'date'], ['VehicleID', 'vehicle'], ['DriverID', 'driver'], ['Route', 'route'], ['StartKM', 'start km'], ['EndKM', 'end km']].filter(x => String(row[x[0]]).trim() === '').map(x => x[1]);
+    const miss = [['Date', 'date'], ['VehicleID', 'vehicle'], ['DriverID', 'driver'], ['Route', 'route'], ['StartKM', 'start km'], ['EndKM', 'end km']].concat($('#paxField').hidden ? [] : [['Passengers', 'passengers (head count)']]).filter(x => String(row[x[0]]).trim() === '').map(x => x[1]);
     if (miss.length) { err.textContent = 'Please fill in: ' + miss.join(', ') + '.'; err.hidden = false; return; }
     b.disabled = true; b.innerHTML = icon('loader', 'spin-i') + 'Saving...';
     try {
@@ -151,6 +153,7 @@
     $('#tVeh').onchange = e => { st.vehicle = e.target.value; st.page = 1; loadList(); };
     $('#tDrv').onchange = e => { st.driver = e.target.value; st.page = 1; loadList(); };
     if ($('#tXl')) $('#tXl').onclick = downloadTrips;
+    TM.searchSelect($('#tVeh'), 'Search vehicle'); TM.searchSelect($('#tDrv'), 'Search driver');
     loadList();
   }
   function listQuery(extra) {
@@ -211,13 +214,14 @@
       '<label class="field"><span>Route</span><input class="input" name="Route" value="' + esc(t.Route) + '" style="text-transform:uppercase"></label>' +
       '<div class="grid-2 tight"><label class="field"><span>Start km</span><input class="input" type="number" step="any" name="StartKM" value="' + esc(t.StartKM) + '"></label>' +
       '<label class="field"><span>End km</span><input class="input" type="number" step="any" name="EndKM" value="' + esc(t.EndKM) + '"></label></div>' +
-      '<label class="field" id="ePax"' + (bus ? '' : ' hidden') + '><span>Passengers</span><input class="input" type="number" step="1" name="Passengers" value="' + esc(t.Passengers) + '"></label>' +
+      '<label class="field" id="ePax"' + (bus ? '' : ' hidden') + '><span>Passengers (head count)' + (t.Source === 'AppSheet' ? '' : '<i class="req">*</i>') + '</span><input class="input" type="number" step="1" name="Passengers" value="' + esc(t.Passengers) + '"></label>' +
       '<label class="field"><span>Remarks</span><input class="input" name="Remarks" value="' + esc(t.Remarks) + '"></label>' +
       '<div class="audit"><span>Entered by ' + esc(t.CreatedBy || '-') + (t.CreatedAt ? ' on ' + esc(t.CreatedAt) : '') + '</span>' + (t.UpdatedAt ? '<span>Last changed by ' + esc(t.UpdatedBy) + ' on ' + esc(t.UpdatedAt) + '</span>' : '') +
       '<span>Changing a trip does not change missed km entries. Deleting a trip also deletes the missed km entry it made.</span></div>' +
       '<div class="form-error" id="eErr" hidden></div>';
     d.foot.innerHTML = '<button class="btn btn-ghost btn-danger" type="button" id="eDel">' + icon('x') + 'Delete</button><span class="grow"></span><button class="btn" type="button" id="eCancel">Cancel</button><button class="btn btn-primary" type="button" id="eSave">' + icon('check') + 'Save</button>';
     const f = d.form;
+    TM.searchSelect(f.VehicleID, 'Search vehicle'); TM.searchSelect(f.DriverID, 'Search driver name or employee ID');
     f.VehicleID.onchange = () => { const x = vehOf(f.VehicleID.value); $('#ePax').hidden = !x || x.VehicleType !== 'Bus'; };
     $('#eCancel').onclick = d.close;
     const save = async confirm => {

@@ -612,6 +612,70 @@
     if (!$('#drawerWrap').hidden) closeDrawer();
   });
 
+  // Searchable dropdown: turns a normal <select> into a button + search box + list. The <select> stays (hidden) and keeps
+  // the value, so code that reads sel.value or listens to "change" works unchanged. After setting sel.value in code,
+  // call sel._ss.sync() to update the button text.
+  let openSS = null;   // close() of the searchable dropdown that is open
+  function searchSelect(sel, placeholder) {
+    if (!sel || sel._ss) return sel && sel._ss;
+    const wrap = document.createElement('div'); wrap.className = 'ss';
+    sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(sel); sel.hidden = true;
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'input ss-btn'; btn.setAttribute('aria-haspopup', 'listbox');
+    const panel = document.createElement('div'); panel.className = 'ss-panel'; panel.hidden = true;
+    panel.innerHTML = '<div class="ss-search">' + icon('search') + '<input class="ss-q" type="search" placeholder="' + esc(placeholder || 'Type to search...') + '" autocomplete="off" autocapitalize="off" spellcheck="false"></div><div class="ss-list" role="listbox"></div>';
+    wrap.appendChild(btn); wrap.appendChild(panel);
+    const q = panel.querySelector('.ss-q'), list = panel.querySelector('.ss-list');
+    let items = [], act = -1;
+    const flat = t => t.toLowerCase().replace(/[\s.\-()]/g, '');
+    const label = () => {
+      const o = sel.options[sel.selectedIndex];
+      btn.innerHTML = '<span class="' + (o && o.value ? '' : 'ph') + '">' + esc(o ? o.text : '') + '</span>' + icon('chevronDown');
+      btn.disabled = sel.disabled;
+    };
+    const mark = scroll => list.querySelectorAll('.ss-opt').forEach((d, i) => { d.classList.toggle('act', i === act); if (scroll && i === act) d.scrollIntoView({ block: 'nearest' }); });
+    const draw = () => {
+      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = o => o.value !== '' || (!words.length && !/^choose /i.test(o.text));
+      const match = (o, g) => { const t = o.text + (g ? ' ' + g : ''); return words.every(w => t.toLowerCase().includes(w) || flat(t).includes(flat(w))); };
+      items = []; let html = '';
+      for (const node of sel.children) {
+        const g = node.tagName === 'OPTGROUP' ? node.label : '';
+        const opts = (g ? [...node.children] : [node]).filter(o => hit(o) && match(o, g));
+        if (!opts.length) continue;
+        if (node.tagName === 'OPTGROUP') html += '<div class="ss-group">' + esc(node.label) + '</div>';
+        opts.forEach(o => { items.push(o); html += '<div class="ss-opt' + (o.value === sel.value ? ' on' : '') + (o.value === '' ? ' none' : '') + '" role="option" data-i="' + (items.length - 1) + '">' + esc(o.text) + '</div>'; });
+      }
+      list.innerHTML = html || '<div class="ss-empty">No match for "' + esc(q.value) + '"</div>';
+      act = Math.max(0, items.findIndex(o => o.value === sel.value && o.value !== ''));
+      if (words.length) act = items.findIndex(o => o.value !== '');
+      mark(true);
+    };
+    const outside = e => { if (!wrap.contains(e.target)) close(); };
+    const open = () => { if (sel.disabled) return; if (openSS && openSS !== close) openSS(); openSS = close; panel.hidden = false; wrap.classList.add('open'); q.value = ''; draw(); q.focus(); document.addEventListener('mousedown', outside, true); document.addEventListener('touchstart', outside, true); };
+    const close = () => { if (openSS === close) openSS = null; panel.hidden = true; wrap.classList.remove('open'); document.removeEventListener('mousedown', outside, true); document.removeEventListener('touchstart', outside, true); };
+    const pick = o => { const changed = sel.value !== o.value; sel.value = o.value; label(); close(); btn.focus(); if (changed) sel.dispatchEvent(new Event('change', { bubbles: true })); };
+    btn.onclick = () => (panel.hidden ? open() : close());
+    btn.onkeydown = e => {
+      if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); open(); q.value = e.key; draw(); }
+      else if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+    };
+    q.oninput = draw;
+    q.onkeydown = e => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); act = Math.min(items.length - 1, act + 1); mark(true); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); act = Math.max(0, act - 1); mark(true); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (items[act]) pick(items[act]); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); }
+      else if (e.key === 'Tab') close();
+    };
+    list.addEventListener('mousedown', e => e.preventDefault());
+    list.addEventListener('click', e => { const d = e.target.closest('.ss-opt'); if (d) pick(items[Number(d.dataset.i)]); });
+    sel.addEventListener('change', label);
+    // Clicking the field's label opens the list (the real <select> is hidden).
+    const lab = wrap.closest('label'); if (lab) lab.addEventListener('click', e => { if (!wrap.contains(e.target)) { e.preventDefault(); open(); } });
+    label();
+    return (sel._ss = { sync: label, open, close });
+  }
+
   // Side panel for the other screen files: returns the empty form and footer to fill.
   function drawer(kicker, title) {
     $('#drawerKicker').textContent = kicker; $('#drawerTitle').textContent = title;
@@ -624,7 +688,7 @@
   }
 
   // Shared helpers for the other screen files (upload.js and the later phases).
-  const TM = window.TM = { pages: {}, api, S, $, esc, icon, hydrate, toast, dialog, setTitle, store, isAdmin, isSuper, canView, pager, labelCells, loadXlsx, fmtDate, fmtNum, todayIso, splitList, singular, buildNav, route, drawer, role };
+  const TM = window.TM = { pages: {}, api, S, $, esc, icon, hydrate, toast, dialog, setTitle, store, isAdmin, isSuper, canView, pager, labelCells, loadXlsx, fmtDate, fmtNum, todayIso, splitList, singular, buildNav, route, drawer, role, searchSelect };
 
   // ------------------------------------------------------------ boot
   hydrate();

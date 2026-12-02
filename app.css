@@ -281,6 +281,30 @@ table.grid { width: 100%; border-collapse: collapse; }
 .app-tab.later { background: var(--ash-50); color: var(--ash-600); }
 .stack { display: grid; gap: 20px; }
 
+/* ---------- searchable dropdown ---------- */
+.ss { position: relative; min-width: 0; }
+.ss-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; font-weight: 400; }
+.ss-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-btn .ph { color: var(--ash-500); }
+.ss-btn .ico { width: 16px; height: 16px; color: var(--ash-500); transition: transform .15s; }
+.ss.open .ss-btn { border-color: var(--navy-500); box-shadow: 0 0 0 3px rgba(61,90,145,.18); }
+.ss.open .ss-btn .ico { transform: rotate(180deg); }
+.ss-btn[disabled] { background: var(--ash-50); cursor: default; }
+.ss-panel { position: absolute; left: 0; right: 0; top: calc(100% + 4px); min-width: 240px; background: #fff; border: 1px solid var(--ash-200); border-radius: var(--radius); box-shadow: var(--shadow-lg); z-index: 70; overflow: hidden; }
+.ss-search { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--ash-100); color: var(--ash-500); }
+.ss-search .ico { width: 16px; height: 16px; }
+.ss-q { flex: 1; min-width: 0; height: 34px; border: 0; outline: none; font-size: 14px; background: transparent; }
+.ss-list { max-height: 280px; overflow-y: auto; padding: 4px; }
+.ss-group { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--ash-500); padding: 8px 10px 4px; }
+.ss-opt { padding: 9px 10px; border-radius: 6px; cursor: pointer; font-size: 13.5px; line-height: 1.3; }
+.ss-opt.none { color: var(--ash-500); }
+.ss-opt.act { background: var(--navy-50); }
+.ss-opt.on { font-weight: 700; color: var(--navy-800); }
+.ss-opt.on::after { content: " ✓"; }
+.ss-empty { padding: 14px 10px; color: var(--ash-500); font-size: 13px; }
+.toolbar .ss { flex: 0 1 210px; }
+.toolbar .ss-btn { height: 38px; }
+
 /* ---------- trips ---------- */
 .page-tabs { margin-bottom: 16px; background: #fff; border: 1px solid var(--ash-200); }
 .page-tabs button { display: inline-flex; align-items: center; gap: 7px; }
@@ -327,6 +351,7 @@ table.grid { width: 100%; border-collapse: collapse; }
   .user-name { display: none; }
   .toolbar .search { max-width: none; }
   .toolbar select { max-width: 100%; flex: 1 1 140px; }
+  .toolbar .ss { flex: 1 1 140px; }
   .hero { flex-direction: column; align-items: flex-start; }
   .hero-actions { margin-left: 0; }
   .user-menu .menu { position: fixed; right: 12px; top: 60px; }
