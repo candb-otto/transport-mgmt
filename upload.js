@@ -152,7 +152,7 @@
 
   // ------------------------------------------------------------ old AppSheet file
   // Old tab -> what happens with it. "later" tabs are copied when their screens are built.
-  const LATER = { 'Trip Sheet': 'Phase 2 (Trips)', 'Maintenance': 'Phase 3 (Maintenance bills; vendor names are taken now)', 'Cleaning': 'Phase 4 (Bus cleaning + alcohol check)', 'General Checkup': 'Phase 3 (service history)',
+  const LATER = { 'Maintenance': 'Phase 3 (Maintenance bills; vendor names are taken now)', 'Cleaning': 'Phase 4 (Bus cleaning + alcohol check)', 'General Checkup': 'Phase 3 (service history)',
     'Tyre': 'Phase 5 (Tyres; vendor names are taken now)', 'Tyre Change': 'Phase 5 (Tyre fitting)', 'Rebutton Bills': 'Phase 5 (Retreads; vendor names are taken now)', 'Rebutton': 'Phase 5 (Retreads)',
     'Battery': 'Phase 5 (Batteries; vendor names are taken now)', 'Battery Change': 'Phase 5 (Battery changes)', 'OT Slab': 'Enter the slabs in Masters > OT Slabs (the old tab is a free layout)' };
   const up = s => String(s === undefined || s === null ? '' : s).trim().replace(/\s+/g, ' ').toUpperCase();
@@ -169,7 +169,7 @@
       const want = ['Vehicle', 'Driver', 'Maintenance', 'Tyre', 'Rebutton Bills', 'Battery'].filter(n => names.includes(n));
       const wb = X.read(buf, { type: 'array', sheets: want });
       const rows = n => wb.Sheets[n] ? X.utils.sheet_to_json(wb.Sheets[n], { defval: '', raw: true }) : [];
-      U.old = { file: file.name, names, targets: [
+      U.old = { file: file.name, fileObj: file, names, targets: [
         { tab: 'Vehicles', from: 'Vehicle', rows: convVehicles(rows('Vehicle')) },
         { tab: 'Drivers', from: 'Driver', rows: convDrivers(rows('Driver')) },
         { tab: 'Vendors', from: 'Maintenance, Tyre, Rebutton Bills, Battery (vendor names)', rows: convVendors(rows),
@@ -185,7 +185,10 @@
       o.targets.map((t, i) => '<div class="app-tab" id="ot' + i + '"><span class="tile-ico">' + icon(S.schema[t.tab].icon) + '</span><div class="what"><strong>' + esc(S.schema[t.tab].title) + ' - ' + fmtNum(t.rows.length) + ' rows</strong><small>From the old "' + esc(t.from) + '" tab' + (t.note ? '. ' + esc(t.note) : '') + '</small></div>' +
         (t.clean ? '<button class="btn" data-clean="' + i + '">' + icon('download') + 'Download to clean</button>' : '') +
         '<button class="btn" data-check="' + i + '">' + icon('search') + (t.clean ? 'Check as is' : 'Check') + '</button><div style="flex-basis:100%" id="otBox' + i + '"></div></div>').join('') +
+      (o.names.includes('Trip Sheet') ? '<div class="app-tab" id="otTrips"><span class="tile-ico">' + icon('route') + '</span><div class="what"><strong>Trips - the old trip sheet</strong><small>From the old "Trip Sheet" tab. Copy Vehicles and Drivers first. Trips already in the app are skipped, so you can run this again later to bring in new AppSheet trips.</small></div>' +
+        '<button class="btn" id="tripCheck">' + icon('search') + 'Check trips</button><div style="flex-basis:100%" id="tripBox"></div></div>' : '') +
       later.map(n => '<div class="app-tab later"><span class="tile-ico" style="background:var(--g-100);color:var(--g-500)">' + icon('clock') + '</span><div class="what"><strong>' + esc(n) + '</strong><small>' + esc(LATER[n]) + '</small></div></div>').join('') + '</div>';
+    if ($('#tripCheck')) $('#tripCheck').onclick = () => { $('#tripCheck').hidden = true; checkOldTrips(); };
     body.querySelectorAll('[data-clean]').forEach(b => b.onclick = () => vendorCleanFile(o.targets[Number(b.dataset.clean)].rows));
     body.querySelectorAll('[data-check]').forEach(b => b.onclick = () => {
       const i = Number(b.dataset.check), t = o.targets[i];
@@ -193,6 +196,65 @@
       runCheck('otBox' + i, t.tab, t.rows, o.file + ' (' + t.from + ')', () => $('#ot' + i).classList.add('done'));
     });
   }
+  // ------------------------------------------------------------ old trip sheet
+  // Read only when asked (58,000+ rows). Sent to the Worker in parts of 5,000: first a check of every part, then the copy.
+  const PART = 5000;
+  async function checkOldTrips() {
+    const box = $('#tripBox');
+    box.innerHTML = '<div class="loading" style="padding:16px">' + icon('loader') + 'Reading the trip sheet...</div>';
+    try {
+      const X = await loadXlsx();
+      const wb = X.read(await U.old.fileObj.arrayBuffer(), { type: 'array', sheets: ['Trip Sheet'] });
+      const raw = X.utils.sheet_to_json(wb.Sheets['Trip Sheet'], { defval: '', raw: true });
+      const stamp = v => { if (typeof v === 'number' && v > 20000) { const d = new Date(Math.round((v - 25569) * 86400000)); return d.toISOString().slice(0, 16).replace('T', ' '); } return String(v || '').trim(); };
+      let list = raw.map((r, i) => ({ __line: i + 2, Date: r['Date'], VehicleNo: String(r['Vehicle No'] || '').trim(), DriverName: String(r['Driver Name'] || '').trim(), Route: String(r['Route'] || '').trim(),
+        StartKM: r['Starting KM'], EndKM: r['Closing KM'], RunKM: r['Total Running KM'], Passengers: r['Head Count'], OldID: String(r['Unique ID'] || ''), OldUser: String(r['Useremail'] || '').trim(), OldTime: stamp(r['Timestamp']) }))
+        .filter(r => r.VehicleNo || r.Date !== '');
+      // Oldest first, so the new trip IDs follow the dates. Exact repeats inside the file are dropped here.
+      const dnum = v => typeof v === 'number' ? v : 0;
+      list.sort((a, b) => (dnum(a.Date) - dnum(b.Date)) || ((Number(a.StartKM) || 0) - (Number(b.StartKM) || 0)));
+      const seen = new Set(); let fileDup = 0;
+      list = list.filter(r => { const k = [r.Date, r.VehicleNo.toUpperCase().replace(/\s+/g, ''), r.StartKM, r.EndKM].join('|'); if (seen.has(k)) { fileDup++; return false; } seen.add(k); return true; });
+      U.trips = { list, fileDup, fileName: U.old.file + ' (Trip Sheet)' };
+      const tot = { new: 0, dup: 0, error: 0, driverMatched: 0, driverText: 0 }, errors = [];
+      const parts = Math.ceil(list.length / PART);
+      for (let p = 0; p < parts; p++) {
+        box.innerHTML = progress('Checking part ' + (p + 1) + ' of ' + parts + ' (' + fmtNum(raw.length) + ' rows in the file)', p / parts);
+        const r = await api('/api/trips/import', { dryRun: true, rows: list.slice(p * PART, (p + 1) * PART) });
+        Object.keys(tot).forEach(k => { tot[k] += r.counts[k] || 0; });
+        errors.push(...r.errors);
+      }
+      U.trips.counts = tot;
+      box.innerHTML = '<div class="counts" style="margin-top:12px"><div class="c-new"><b>' + fmtNum(tot.new) + '</b><span>New trips to copy</span></div><div><b>' + fmtNum(tot.dup) + '</b><span>Already in the app</span></div>' +
+        '<div><b>' + fmtNum(fileDup) + '</b><span>Repeated in the file</span></div><div class="' + (tot.error ? 'c-error' : '') + '"><b>' + fmtNum(tot.error) + '</b><span>Cannot be copied</span></div></div>' +
+        (tot.new ? '<p class="map-note" style="margin:12px 0 0">Drivers: <b>' + fmtNum(tot.driverMatched) + '</b> trips matched to the Driver master by name; <b>' + fmtNum(tot.driverText) + '</b> keep the name as typed in the old app (mostly drivers who have left). ' +
+        'Missed km entries are not made for old trips. Repeated trips (same date, vehicle, start and end km) are copied once.</p>' : '') +
+        (errors.length ? '<details style="margin-top:10px"><summary class="link">Show the rows that cannot be copied</summary><ul class="err-list" style="margin-top:8px">' + errors.slice(0, 50).map(e => '<li>Row ' + e.line + ': ' + esc(e.error) + '</li>').join('') + (errors.length > 50 ? '<li>... and ' + (errors.length - 50) + ' more</li>' : '') + '</ul></details>' : '') +
+        (tot.new ? '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-primary" id="tripCopy">' + icon('check') + 'Copy ' + fmtNum(tot.new) + ' trips</button><span class="muted" style="align-self:center;font-size:12.5px">Takes about a minute. Keep this page open until it says done.</span></div>'
+          : '<p class="map-note" style="margin-top:12px"><b>Nothing new to copy.</b></p>');
+      if ($('#tripCopy')) $('#tripCopy').onclick = copyOldTrips;
+    } catch (e) { box.innerHTML = '<div class="form-error">' + esc(e.message) + '</div>'; $('#tripCheck').hidden = false; }
+  }
+  function progress(text, f) { return '<div style="padding:14px 0;display:grid;gap:8px"><span class="muted" style="display:flex;gap:8px;align-items:center">' + icon('loader', 'spin-i') + esc(text) + '</span><div class="bar"><i style="width:' + Math.round(f * 100) + '%"></i></div></div>'; }
+  async function copyOldTrips() {
+    const box = $('#tripBox'), list = U.trips.list, parts = Math.ceil(list.length / PART), batch = 'b' + Date.now();
+    let saved = 0;
+    try {
+      for (let p = 0; p < parts; p++) {
+        box.innerHTML = progress('Copying part ' + (p + 1) + ' of ' + parts + ' · ' + fmtNum(saved) + ' trips copied so far', p / parts);
+        const r = await api('/api/trips/import', { rows: list.slice(p * PART, (p + 1) * PART), batch, final: p === parts - 1, fileName: U.trips.fileName });
+        saved += r.saved || 0;
+      }
+      box.innerHTML = '<div class="counts" style="margin-top:12px"><div class="c-new"><b>' + fmtNum(saved) + '</b><span>Trips copied</span></div></div><p class="map-note" style="margin-top:10px">Done. See <a href="#/trips">Trips</a> and <a href="#/trips/running">Running km</a>.</p>';
+      $('#otTrips').classList.add('done');
+      toast(fmtNum(saved) + ' old trips copied.');
+      try { const r = await api('/api/data'); S.imports = r.imports || []; } catch (e) { /* the log refreshes on the next visit */ }
+    } catch (e) {
+      box.innerHTML = '<div class="form-error">' + esc(e.message) + '\n' + fmtNum(saved) + ' trips were copied before the stop. Click "Check trips" again: trips already copied are skipped.</div>';
+      $('#tripCheck').hidden = false;
+    }
+  }
+
   // "BUS - EICHER" -> Bus + EICHER; "GV - AL DOST" -> Goods Vehicle + ASHOK LEYLAND DOST; "BIKE - SHINE" -> Two Wheeler.
   const TYPE_MAP = { BUS: 'Bus', CAR: 'Car', GV: 'Goods Vehicle', BIKE: 'Two Wheeler' };
   function convVehicles(list) {

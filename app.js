@@ -92,7 +92,7 @@
     const j = await r.json().catch(() => ({ ok: false, error: 'Unexpected reply from the server (' + r.status + ').' }));
     if (r.status === 401 && path !== '/api/login' && path !== '/api/password') { logout(j.error); throw new Error(j.error); }
     if (j.code === 'MUST_CHANGE') { showPwForm(true); throw new Error(j.error); }
-    if (!j.ok) throw new Error(j.error || 'Something went wrong.');
+    if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.code = j.code; throw e; }
     return j;
   }
   let xlsxP = null;
@@ -216,13 +216,14 @@
   function navModel() {
     const mine = s => canView() || (s.screen && S.user.Screens.includes(s.screen));
     const soon = keys => keys.filter(k => mine(SOON[k])).map(k => ({ href: '#/soon/' + k, label: SOON[k].label, icon: SOON[k].icon, soon: true }));
+    const trips = mine(SOON.trips) ? [{ href: '#/trips', label: 'Trips', icon: 'route' }] : [];
     const m = [{ items: [{ href: '#/home', label: 'Dashboard', icon: 'home' }] },
-      { group: 'Daily Entries', items: soon(['trips', 'fuel', 'cleaning', 'alcohol', 'halt']) },
+      { group: 'Daily Entries', items: trips.concat(soon(['fuel', 'cleaning', 'alcohol', 'halt'])) },
       { group: 'Maintenance and Assets', items: soon(['maintenance', 'tyres', 'batteries', 'documents']) },
       { group: 'Drivers', items: soon(['ot'].concat(isAdmin() ? ['salary'] : [], ['accidents', 'discipline'])) }];
     if (isAdmin()) m.push({ group: 'Uploads', items: [{ href: '#/upload', label: 'Upload Data', icon: 'upload' }].concat(soon(['fastag'])) });
     if (canView()) {
-      m.push({ group: 'Reports', items: soon(['reports']) });
+      m.push({ group: 'Reports', items: [{ href: '#/trips/running', label: 'Running KM', icon: 'chart' }, { href: '#/trips/missed', label: 'Missed KM', icon: 'alert' }].concat(soon(['reports'])) });
       m.push({ group: 'Masters', items: S.order.filter(t => S.schema[t].group === 'Masters').map(t => ({ href: '#/m/' + t, label: S.schema[t].title, icon: S.schema[t].icon })) });
     }
     if (isAdmin()) m.push({ group: 'Settings and Users', items: [{ href: '#/m/Settings', label: 'App Settings', icon: 'sliders' }].concat(isSuper() ? [{ href: '#/m/Users', label: 'Users', icon: 'users' }] : []) });
@@ -242,7 +243,8 @@
     });
   }
   function markNav() {
-    const p = S.route.split('/'), key = '#/' + (p[0] === 'm' || p[0] === 'soon' ? p.slice(0, 2).join('/') : p[0]);
+    const p = S.route.split('/'), links = [...document.querySelectorAll('#sideNav .nav-btn')].map(a => a.getAttribute('href'));
+    const key = links.includes('#/' + S.route) ? '#/' + S.route : '#/' + (p[0] === 'm' || p[0] === 'soon' ? p.slice(0, 2).join('/') : p[0]);
     document.querySelectorAll('#sideNav .nav-btn').forEach(a => {
       const on = a.getAttribute('href') === key;
       a.classList.toggle('on', on);
@@ -330,13 +332,13 @@
         '<a class="step' + (s[1] ? ' done' : '') + '" href="' + s[3] + '"><span class="step-dot">' + icon(s[1] ? 'check' : 'chevronRight') + '</span><div><strong>' + esc(s[0]) + '</strong><small>' + esc(s[2]) + '</small></div></a>').join('') + '</div></div>';
     }
     const road = '<div class="card card-pad"><h3 class="sec-title">Build plan<small>Phase by phase</small></h3><ol class="roadmap">' +
-      ['<strong>Phase 1 (now): login and roles, masters, Excel upload, copy masters from AppSheet</strong>', 'Phase 2: Trips, missed km, running km + old trip sheet', 'Phase 3: Fuel with KMPL, Maintenance + old bills', 'Phase 4: Bus cleaning, alcohol check, halt allowance, documents and alerts', 'Phase 5: Tyres and batteries, per-vehicle asset view', 'Phase 6: Driver OT, salary upload, FASTag, accidents, discipline', 'Phase 7: Reports, cost per km, scorecard, downloads, email alerts']
+      ['Phase 1 (done): login and roles, masters, Excel upload, copy masters from AppSheet', '<strong>Phase 2 (now): Trips, missed km, running km + old trip sheet</strong>', 'Phase 3: Fuel with KMPL, Maintenance + old bills', 'Phase 4: Bus cleaning, alcohol check, halt allowance, documents and alerts', 'Phase 5: Tyres and batteries, per-vehicle asset view', 'Phase 6: Driver OT, salary upload, FASTag, accidents, discipline', 'Phase 7: Reports, cost per km, scorecard, downloads, email alerts']
         .map(t => '<li>' + t + '</li>').join('') + '</ol></div>';
     const mine = role() === 'User' ? (u.Screens.length ? u.Screens.map(s => '<span class="chip">' + esc(s) + '</span>').join('') : '<span class="chip">No entry screens given yet - ask your Super Admin</span>') : '';
     $('#content').innerHTML =
       '<div class="card hero"><div><h2>' + greet + ', ' + esc((u.FullName || u.Username).split(' ')[0]) + '</h2><p>' +
       (role() === 'User' ? 'Your entry screens:' : 'Vehicle-wise and driver-wise cost and performance for the Otto transport team.') + '</p>' + (mine ? '<div class="chips" style="margin-top:10px">' + mine + '</div>' : '') + '</div>' +
-      (isAdmin() ? '<div class="hero-actions"><a class="btn btn-dark" href="#/upload">' + icon('upload') + 'Upload data</a><a class="btn" href="#/m/Vehicles">' + icon('bus') + 'Vehicles</a></div>' : '') + '</div>' +
+      (isAdmin() || u.Screens.includes('Trips') ? '<div class="hero-actions">' + (isAdmin() || u.Screens.includes('Trips') ? '<a class="btn btn-primary" href="#/trips">' + icon('route') + 'New trip</a>' : '') + (isAdmin() ? '<a class="btn" href="#/upload">' + icon('upload') + 'Upload data</a>' : '') + '</div>' : '') + '</div>' +
       (tiles ? '<div class="tiles">' + tiles + '</div>' : '') +
       '<div class="grid-2">' + (canView() ? alerts : road) + (setup || (canView() ? road : '')) + '</div>' + (setup ? '<div style="margin-top:20px">' + road + '</div>' : '');
   }
@@ -610,8 +612,19 @@
     if (!$('#drawerWrap').hidden) closeDrawer();
   });
 
+  // Side panel for the other screen files: returns the empty form and footer to fill.
+  function drawer(kicker, title) {
+    $('#drawerKicker').textContent = kicker; $('#drawerTitle').textContent = title;
+    const form = $('#drawerForm'), foot = $('#drawerFoot'), wrap = $('#drawerWrap');
+    form.innerHTML = ''; foot.innerHTML = ''; form.onsubmit = e => e.preventDefault();
+    wrap.hidden = false;
+    closeDrawer = () => { wrap.hidden = true; form.innerHTML = ''; foot.innerHTML = ''; };
+    wrap.querySelectorAll('.drawer-head [data-close], .drawer-scrim').forEach(b => b.onclick = closeDrawer);
+    return { form, foot, close: () => closeDrawer() };
+  }
+
   // Shared helpers for the other screen files (upload.js and the later phases).
-  const TM = window.TM = { pages: {}, api, S, $, esc, icon, hydrate, toast, dialog, setTitle, store, isAdmin, isSuper, canView, pager, labelCells, loadXlsx, fmtDate, fmtNum, todayIso, splitList, singular, buildNav, route };
+  const TM = window.TM = { pages: {}, api, S, $, esc, icon, hydrate, toast, dialog, setTitle, store, isAdmin, isSuper, canView, pager, labelCells, loadXlsx, fmtDate, fmtNum, todayIso, splitList, singular, buildNav, route, drawer, role };
 
   // ------------------------------------------------------------ boot
   hydrate();
