@@ -403,15 +403,23 @@
       ? '<div class="table-wrap"><table class="grid cards"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>' + pager(st.page, pages, rows.length, total)
       : '<div class="empty">' + icon(total ? 'search' : 'database') + '<p>' + (total ? 'Nothing matches your search or filters.' : 'No ' + esc(def.title.toLowerCase()) + ' yet.' + (canEdit(tab) && def.key ? ' Add them one by one or use Upload.' : '')) + '</p></div>';
     labelCells($('#listBody'));
-    $('#listBody').querySelectorAll('tbody tr').forEach(tr => tr.addEventListener('click', () => {
+    $('#listBody').querySelectorAll('tbody tr').forEach(tr => tr.addEventListener('click', e => {
+      if (e.target.closest('[data-tog]')) return;
       const row = (S.data[tab] || []).find(r => (def.keyed ? r.Key : r[idk]) === tr.dataset.id);
       if (row) openEditor(tab, row);
     }));
+    $('#listBody').querySelectorAll('[data-tog] input').forEach(cb => cb.addEventListener('change', () => toggleActive(tab, cb.closest('tr').dataset.id, cb)));
     $('#listBody').querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => { st.page = Number(b.dataset.page); drawRows(tab); }));
   }
   function cell(def, c, v, r, tab, i) {
     if (i === 0 && (c.t === 'text' || def.keyed)) return '<td class="key-cell">' + esc(v) + '</td>';
-    if (c.t === 'bool') return '<td><span class="pill ' + (v === 'No' ? 'muted">Inactive' : 'good">Active') + '</span></td>';
+    if (c.t === 'bool') {
+      const on = v !== 'No';
+      // Admins (Super Admin for Users) switch a row Active / Inactive right from the list. Nobody can switch off their own login.
+      if (canEdit(tab) && !(tab === 'Users' && r.UserID === S.user.UserID))
+        return '<td><label class="switch row-switch" data-tog title="' + (on ? 'Click to make inactive' : 'Click to make active') + '"><input type="checkbox"' + (on ? ' checked' : '') + '><i></i><b>' + (on ? 'Active' : 'Inactive') + '</b></label></td>';
+      return '<td><span class="pill ' + (on ? 'good">Active' : 'muted">Inactive') + '</span></td>';
+    }
     if (c.k === 'LicenceExpiry') return '<td>' + expiryPill(v) + '</td>';
     if (c.t === 'date') return '<td>' + esc(fmtDate(v) || '-') + '</td>';
     if (c.t === 'multi') return '<td>' + (splitList(v).length ? '<div class="chips">' + splitList(v).slice(0, 3).map(x => '<span class="chip">' + esc(x) + '</span>').join('') + (splitList(v).length > 3 ? '<span class="chip">+' + (splitList(v).length - 3) + '</span>' : '') + '</div>' : '<span class="muted">' + (c.k === 'Screens' && r.Role !== 'User' ? 'All (by role)' : '-') + '</span>') + '</td>';
@@ -421,6 +429,31 @@
     if (tab === 'Settings' && c.k === 'Note') return '<td class="muted" style="max-width:420px">' + esc(v) + '</td>';
     if (tab === 'Settings' && c.k === 'Value') return '<td><strong>' + esc(v) + '</strong></td>';
     return '<td>' + esc(v === '' ? '-' : v) + '</td>';
+  }
+  // Row slider: saves the same row with only Active changed (same checks as the editor).
+  async function toggleActive(tab, id, cb) {
+    const def = S.schema[tab], idk = (def.cols.find(c => c.t === 'id') || {}).k;
+    const row = (S.data[tab] || []).find(r => r[idk] === id);
+    const sw = cb.closest('.row-switch'), lab = sw.querySelector('b');
+    if (!row) return;
+    const want = cb.checked ? 'Yes' : 'No';
+    lab.textContent = want === 'Yes' ? 'Active' : 'Inactive';
+    sw.classList.add('busy');
+    try {
+      const payload = {};
+      def.cols.forEach(c => { if (!['audit', 'hidden'].includes(c.t)) payload[c.k] = row[c.k] === undefined ? '' : row[c.k]; });
+      payload.Active = want;
+      const r = await api('/api/save', { tab, row: payload });
+      S.data[tab] = r.rows;
+      const name = row[def.key] || row.SlabName || id;
+      const st = S.lists[tab];
+      toast(name + ' is now ' + (want === 'Yes' ? 'active' : 'inactive') + (st && st.status !== 'All' ? '. It moved to the "' + (want === 'Yes' ? 'Active' : 'Inactive') + '" filter.' : '.'));
+      drawRows(tab);
+    } catch (e) {
+      cb.checked = want !== 'Yes'; lab.textContent = want !== 'Yes' ? 'Active' : 'Inactive';
+      sw.classList.remove('busy');
+      toast(e.message, true);
+    }
   }
   function pager(page, pages, count, total) {
     const nums = [];

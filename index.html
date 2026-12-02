@@ -12,21 +12,20 @@
   <!-- ============ Login ============ -->
   <section id="auth" class="auth" hidden>
     <div class="auth-brand">
-      <div class="brand-body">
-        <span class="eyebrow">Otto Clothing · Transport</span>
-        <h1>Transport Management System</h1>
-        <p class="lead">Trips, fuel, maintenance, tyres, drivers and documents in one place, with vehicle-wise and driver-wise cost and performance.</p>
-        <ul class="brand-points">
-          <li><span class="bp-ico" data-icon="bus"></span>Vehicle cost per km and running km</li>
-          <li><span class="bp-ico" data-icon="idCard"></span>Driver scorecard, OT and cleaning payments</li>
-          <li><span class="bp-ico" data-icon="bell"></span>Alerts before documents and licences expire</li>
+      <div class="auth-brand-inner">
+        <div class="auth-logo-tile"><img src="img/otto-logo.png" alt="Otto"></div>
+        <h1>Transport Management</h1>
+        <p>Trips, fuel, maintenance, tyres, drivers and documents in one place, with vehicle-wise and driver-wise cost and performance.</p>
+        <ul class="auth-points">
+          <li><span data-icon="check"></span>Vehicle cost per km and running km</li>
+          <li><span data-icon="check"></span>Driver scorecard, OT and cleaning payments</li>
+          <li><span data-icon="check"></span>Alerts before documents and licences expire</li>
         </ul>
       </div>
-      <p class="brand-foot">Data is kept in the company Google Sheet.</p>
     </div>
     <div class="auth-panel">
       <form id="loginForm" class="auth-card" autocomplete="on" novalidate>
-        <img class="cb" src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond">
+        <img class="auth-card-logo" src="img/otto-logo.png" alt="Otto">
         <h2>Sign in</h2>
         <p class="muted">Use the username and password given by your Super Admin.</p>
         <label class="field"><span>Username</span>
@@ -39,10 +38,11 @@
         <div class="form-error" id="loginError" hidden></div>
         <button class="btn btn-primary btn-block" type="submit"><span data-icon="login"></span>Sign in</button>
         <p class="muted forgot">Forgot your password? Ask your Super Admin to reset it from the Users screen.</p>
+        <div class="powered"><span>Powered by</span><img src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond"></div>
       </form>
 
       <form id="pwForm" class="auth-card" hidden novalidate>
-        <img class="cb" src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond">
+        <img class="auth-card-logo" src="img/otto-logo.png" alt="Otto">
         <h2>Set a new password</h2>
         <p class="muted" id="pwIntro">Please choose your own password before you continue.</p>
         <label class="field"><span>Current (temporary) password</span>
@@ -54,6 +54,7 @@
         <div class="form-error" id="pwError" hidden></div>
         <button class="btn btn-primary btn-block" type="submit"><span data-icon="check"></span>Save password</button>
         <button class="btn btn-ghost btn-block" type="button" data-logout>Log out</button>
+        <div class="powered"><span>Powered by</span><img src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond"></div>
       </form>
     </div>
   </section>
@@ -62,8 +63,8 @@
   <div id="app" class="app" hidden>
     <aside class="sidebar" id="sidebar">
       <div class="side-head">
-        <div class="side-logo"><span data-icon="bus"></span></div>
-        <div class="side-title"><strong>Transport</strong><small>Otto Clothing</small></div>
+        <div class="side-logo"><img src="img/otto-logo.png" alt="Otto"></div>
+        <div class="side-title"><strong>Transport</strong><small>Otto</small></div>
       </div>
       <nav class="side-nav" id="sideNav"></nav>
       <div class="side-foot">
@@ -75,7 +76,6 @@
       <header class="topbar">
         <button class="icon-btn menu-toggle" id="menuToggle" title="Expand menu" aria-label="Expand or collapse menu"><span data-icon="menu"></span></button>
         <div class="top-title"><span class="crumb" id="crumb"></span><h1 id="pageTitle">Dashboard</h1></div>
-        <img class="top-cb" src="img/cb-logo.jpg" alt="C&amp;B Consulting &amp; Beyond">
         <div class="top-actions">
           <button class="icon-btn" id="refreshBtn" title="Reload from the Google Sheet"><span data-icon="refresh"></span></button>
           <div class="user-menu">
