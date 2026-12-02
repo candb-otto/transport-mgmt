@@ -307,4 +307,6 @@
       TM.labelCells(box);
     } catch (e) { box.innerHTML = '<div class="empty">' + icon('alert') + '<p>' + esc(e.message) + '</p></div>'; }
   }
+  // Shared with the fuel and maintenance screens.
+  Object.assign(TM, { xlFile, confirmBox, monthName, monthEnd });
 })();

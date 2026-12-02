@@ -315,6 +315,7 @@ table.grid { width: 100%; border-collapse: collapse; }
 .trip-actions { display: flex; gap: 10px; }
 .txt-bad { color: var(--red); font-weight: 600; }
 .txt-warn { color: var(--amber); font-weight: 600; }
+.txt-good { color: var(--good); font-weight: 600; }
 .warn-list { margin: 0; padding-left: 18px; color: var(--ash-700); line-height: 1.5; display: grid; gap: 6px; }
 .sum-bar { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: baseline; padding: 12px 16px; border-bottom: 1px solid var(--ash-100); font-size: 13px; color: var(--ash-700); }
 .sum-bar b { font-size: 17px; color: var(--navy-800); }

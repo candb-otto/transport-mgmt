@@ -216,14 +216,15 @@
   function navModel() {
     const mine = s => canView() || (s.screen && S.user.Screens.includes(s.screen));
     const soon = keys => keys.filter(k => mine(SOON[k])).map(k => ({ href: '#/soon/' + k, label: SOON[k].label, icon: SOON[k].icon, soon: true }));
-    const trips = mine(SOON.trips) ? [{ href: '#/trips', label: 'Trips', icon: 'route' }] : [];
+    const real = (k, href) => mine(SOON[k]) ? [{ href, label: SOON[k].label, icon: SOON[k].icon }] : [];
+    const trips = real('trips', '#/trips').concat(real('fuel', '#/fuel'));
     const m = [{ items: [{ href: '#/home', label: 'Dashboard', icon: 'home' }] },
-      { group: 'Daily Entries', items: trips.concat(soon(['fuel', 'cleaning', 'alcohol', 'halt'])) },
-      { group: 'Maintenance and Assets', items: soon(['maintenance', 'tyres', 'batteries', 'documents']) },
+      { group: 'Daily Entries', items: trips.concat(soon(['cleaning', 'alcohol', 'halt'])) },
+      { group: 'Maintenance and Assets', items: real('maintenance', '#/maintenance').concat(soon(['tyres', 'batteries', 'documents'])) },
       { group: 'Drivers', items: soon(['ot'].concat(isAdmin() ? ['salary'] : [], ['accidents', 'discipline'])) }];
     if (isAdmin()) m.push({ group: 'Uploads', items: [{ href: '#/upload', label: 'Upload Data', icon: 'upload' }].concat(soon(['fastag'])) });
     if (canView()) {
-      m.push({ group: 'Reports', items: [{ href: '#/trips/running', label: 'Running KM', icon: 'chart' }, { href: '#/trips/missed', label: 'Missed KM', icon: 'alert' }].concat(soon(['reports'])) });
+      m.push({ group: 'Reports', items: [{ href: '#/trips/running', label: 'Running KM', icon: 'chart' }, { href: '#/trips/missed', label: 'Missed KM', icon: 'alert' }, { href: '#/fuel/kmpl', label: 'KMPL', icon: 'fuel' }, { href: '#/fuel/bunks', label: 'Bunk Rates', icon: 'store' }, { href: '#/maintenance/summary', label: 'Maintenance Cost', icon: 'wrench' }].concat(soon(['reports'])) });
       m.push({ group: 'Masters', items: S.order.filter(t => S.schema[t].group === 'Masters').map(t => ({ href: '#/m/' + t, label: S.schema[t].title, icon: S.schema[t].icon })) });
     }
     if (isAdmin()) m.push({ group: 'Settings and Users', items: [{ href: '#/m/Settings', label: 'App Settings', icon: 'sliders' }].concat(isSuper() ? [{ href: '#/m/Users', label: 'Users', icon: 'users' }] : []) });
@@ -332,13 +333,16 @@
         '<a class="step' + (s[1] ? ' done' : '') + '" href="' + s[3] + '"><span class="step-dot">' + icon(s[1] ? 'check' : 'chevronRight') + '</span><div><strong>' + esc(s[0]) + '</strong><small>' + esc(s[2]) + '</small></div></a>').join('') + '</div></div>';
     }
     const road = '<div class="card card-pad"><h3 class="sec-title">Build plan<small>Phase by phase</small></h3><ol class="roadmap">' +
-      ['Phase 1 (done): login and roles, masters, Excel upload, copy masters from AppSheet', '<strong>Phase 2 (now): Trips, missed km, running km + old trip sheet</strong>', 'Phase 3: Fuel with KMPL, Maintenance + old bills', 'Phase 4: Bus cleaning, alcohol check, halt allowance, documents and alerts', 'Phase 5: Tyres and batteries, per-vehicle asset view', 'Phase 6: Driver OT, salary upload, FASTag, accidents, discipline', 'Phase 7: Reports, cost per km, scorecard, downloads, email alerts']
+      ['Phase 1 (done): login and roles, masters, Excel upload, copy masters from AppSheet', 'Phase 2 (done): Trips, missed km, running km + old trip sheet', '<strong>Phase 3 (now): Fuel with KMPL, Maintenance + old bills</strong>', 'Phase 4: Bus cleaning, alcohol check, halt allowance, documents and alerts', 'Phase 5: Tyres and batteries, per-vehicle asset view', 'Phase 6: Driver OT, salary upload, FASTag, accidents, discipline', 'Phase 7: Reports, cost per km, scorecard, downloads, email alerts']
         .map(t => '<li>' + t + '</li>').join('') + '</ol></div>';
+    const can = sc => isAdmin() || u.Screens.includes(sc);
+    const heroBtns = (can('Trips') ? '<a class="btn btn-primary" href="#/trips">' + icon('route') + 'New trip</a>' : '') + (can('Fuel') ? '<a class="btn" href="#/fuel">' + icon('fuel') + 'Fuel entry</a>' : '') +
+      (can('Maintenance') ? '<a class="btn" href="#/maintenance">' + icon('wrench') + 'Maintenance bill</a>' : '') + (isAdmin() ? '<a class="btn" href="#/upload">' + icon('upload') + 'Upload data</a>' : '');
     const mine = role() === 'User' ? (u.Screens.length ? u.Screens.map(s => '<span class="chip">' + esc(s) + '</span>').join('') : '<span class="chip">No entry screens given yet - ask your Super Admin</span>') : '';
     $('#content').innerHTML =
       '<div class="card hero"><div><h2>' + greet + ', ' + esc((u.FullName || u.Username).split(' ')[0]) + '</h2><p>' +
       (role() === 'User' ? 'Your entry screens:' : 'Vehicle-wise and driver-wise cost and performance for the Otto transport team.') + '</p>' + (mine ? '<div class="chips" style="margin-top:10px">' + mine + '</div>' : '') + '</div>' +
-      (isAdmin() || u.Screens.includes('Trips') ? '<div class="hero-actions">' + (isAdmin() || u.Screens.includes('Trips') ? '<a class="btn btn-primary" href="#/trips">' + icon('route') + 'New trip</a>' : '') + (isAdmin() ? '<a class="btn" href="#/upload">' + icon('upload') + 'Upload data</a>' : '') + '</div>' : '') + '</div>' +
+      (heroBtns ? '<div class="hero-actions">' + heroBtns + '</div>' : '') + '</div>' +
       (tiles ? '<div class="tiles">' + tiles + '</div>' : '') +
       '<div class="grid-2">' + (canView() ? alerts : road) + (setup || (canView() ? road : '')) + '</div>' + (setup ? '<div style="margin-top:20px">' + road + '</div>' : '');
   }

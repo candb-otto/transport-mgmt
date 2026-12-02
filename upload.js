@@ -152,7 +152,7 @@
 
   // ------------------------------------------------------------ old AppSheet file
   // Old tab -> what happens with it. "later" tabs are copied when their screens are built.
-  const LATER = { 'Maintenance': 'Phase 3 (Maintenance bills; vendor names are taken now)', 'Cleaning': 'Phase 4 (Bus cleaning + alcohol check)', 'General Checkup': 'Phase 3 (service history)',
+  const LATER = { 'Cleaning': 'Phase 4 (Bus cleaning + alcohol check)', 'General Checkup': 'Later, with the service due alerts (24 checkups)',
     'Tyre': 'Phase 5 (Tyres; vendor names are taken now)', 'Tyre Change': 'Phase 5 (Tyre fitting)', 'Rebutton Bills': 'Phase 5 (Retreads; vendor names are taken now)', 'Rebutton': 'Phase 5 (Retreads)',
     'Battery': 'Phase 5 (Batteries; vendor names are taken now)', 'Battery Change': 'Phase 5 (Battery changes)', 'OT Slab': 'Enter the slabs in Masters > OT Slabs (the old tab is a free layout)' };
   const up = s => String(s === undefined || s === null ? '' : s).trim().replace(/\s+/g, ' ').toUpperCase();
@@ -187,8 +187,11 @@
         '<button class="btn" data-check="' + i + '">' + icon('search') + (t.clean ? 'Check as is' : 'Check') + '</button><div style="flex-basis:100%" id="otBox' + i + '"></div></div>').join('') +
       (o.names.includes('Trip Sheet') ? '<div class="app-tab" id="otTrips"><span class="tile-ico">' + icon('route') + '</span><div class="what"><strong>Trips - the old trip sheet</strong><small>From the old "Trip Sheet" tab. Copy Vehicles and Drivers first. Trips already in the app are skipped, so you can run this again later to bring in new AppSheet trips.</small></div>' +
         '<button class="btn" id="tripCheck">' + icon('search') + 'Check trips</button><div style="flex-basis:100%" id="tripBox"></div></div>' : '') +
+      (o.names.includes('Maintenance') ? '<div class="app-tab" id="otMaint"><span class="tile-ico">' + icon('wrench') + '</span><div class="what"><strong>Maintenance - the old bills</strong><small>From the old "Maintenance" tab. Copy Vehicles and Vendors first (vendor names are matched by name). Bills already copied are skipped, so you can run this again later.</small></div>' +
+        '<button class="btn" id="maintCheck">' + icon('search') + 'Check bills</button><div style="flex-basis:100%" id="maintBox"></div></div>' : '') +
       later.map(n => '<div class="app-tab later"><span class="tile-ico" style="background:var(--g-100);color:var(--g-500)">' + icon('clock') + '</span><div class="what"><strong>' + esc(n) + '</strong><small>' + esc(LATER[n]) + '</small></div></div>').join('') + '</div>';
     if ($('#tripCheck')) $('#tripCheck').onclick = () => { $('#tripCheck').hidden = true; checkOldTrips(); };
+    if ($('#maintCheck')) $('#maintCheck').onclick = () => { $('#maintCheck').hidden = true; checkOldMaint(); };
     body.querySelectorAll('[data-clean]').forEach(b => b.onclick = () => vendorCleanFile(o.targets[Number(b.dataset.clean)].rows));
     body.querySelectorAll('[data-check]').forEach(b => b.onclick = () => {
       const i = Number(b.dataset.check), t = o.targets[i];
@@ -236,6 +239,63 @@
     } catch (e) { box.innerHTML = '<div class="form-error">' + esc(e.message) + '</div>'; $('#tripCheck').hidden = false; }
   }
   function progress(text, f) { return '<div style="padding:14px 0;display:grid;gap:8px"><span class="muted" style="display:flex;gap:8px;align-items:center">' + icon('loader', 'spin-i') + esc(text) + '</span><div class="bar"><i style="width:' + Math.round(f * 100) + '%"></i></div></div>'; }
+  // ------------------------------------------------------------ old maintenance bills
+  // Sent in parts like the trips. Bills already copied (same old Unique ID) are skipped, so this can be run again.
+  async function checkOldMaint() {
+    const box = $('#maintBox');
+    box.innerHTML = '<div class="loading" style="padding:16px">' + icon('loader') + 'Reading the maintenance bills...</div>';
+    try {
+      const X = await loadXlsx();
+      const wb = X.read(await U.old.fileObj.arrayBuffer(), { type: 'array', sheets: ['Maintenance'] });
+      const raw = X.utils.sheet_to_json(wb.Sheets['Maintenance'], { defval: '', raw: true });
+      const stamp = v => { if (typeof v === 'number' && v > 20000) { const d = new Date(Math.round((v - 25569) * 86400000)); return d.toISOString().slice(0, 16).replace('T', ' '); } return String(v || '').trim(); };
+      const list = raw.map((r, i) => ({ __line: i + 2, OldID: String(r['Unique ID'] ?? '').trim(), VehicleNo: String(r['Vehicle No'] ?? '').trim(), WorkLocation: r['Work Location'], BillDate: r['Bill Date'], BillNo: String(r['Bill No'] ?? ''),
+        VendorName: r['Vendor Name'], Description: r['Particulars / Description'], Spare: r['Spares Cost'], Labour: r['Labour Cost'], Total: r['Total Amount'], Remarks: String(r['Remarks'] ?? ''), File: r['File Copy'],
+        OldUser: String(r['Useremail'] || '').trim(), OldTime: stamp(r['Timestamp']) })).filter(r => r.OldID || r.Total !== '');
+      // About 100 old bills (2020-21) have no bill date: they get the date of the bill above them in the old file (noted in Remarks).
+      let prev = '';
+      list.forEach(r => { if (typeof r.BillDate === 'number' && r.BillDate > 20000) prev = r.BillDate; else r.DateGuess = prev; });
+      const dnum = v => typeof v === 'number' ? v : 99999;
+      list.sort((a, b) => dnum(a.BillDate) - dnum(b.BillDate));
+      U.maint = { list, fileName: U.old.file + ' (Maintenance)' };
+      const tot = { new: 0, dup: 0, error: 0, dateGuessed: 0, common: 0, unknownVehicle: 0, vendorMatched: 0, vendorText: 0 }, errors = [];
+      const parts = Math.ceil(list.length / PART);
+      for (let p = 0; p < parts; p++) {
+        box.innerHTML = progress('Checking part ' + (p + 1) + ' of ' + parts + ' (' + fmtNum(list.length) + ' bills in the file)', p / parts);
+        const r = await api('/api/maint/import', { dryRun: true, rows: list.slice(p * PART, (p + 1) * PART) });
+        Object.keys(tot).forEach(k => { tot[k] += r.counts[k] || 0; });
+        errors.push(...r.errors);
+      }
+      box.innerHTML = '<div class="counts" style="margin-top:12px"><div class="c-new"><b>' + fmtNum(tot.new) + '</b><span>New bills to copy</span></div><div><b>' + fmtNum(tot.dup) + '</b><span>Already in the app</span></div>' +
+        '<div class="' + (tot.error ? 'c-error' : '') + '"><b>' + fmtNum(tot.error) + '</b><span>Cannot be copied</span></div></div>' +
+        (tot.new ? '<p class="map-note" style="margin:12px 0 0"><b>' + fmtNum(tot.common) + '</b> bills have several vehicles, words like "BUSES" or no vehicle: they are copied as common bills (ALL VEHICLES) and the old text is kept in Remarks. ' +
+          '<b>' + fmtNum(tot.unknownVehicle) + '</b> bills are for vehicle numbers not in Vehicles: the number is kept as typed. ' +
+          (tot.dateGuessed ? '<b>' + fmtNum(tot.dateGuessed) + '</b> old bills have no bill date: they get the date of the bill above them in the old file (noted in Remarks). ' : '') +
+          'Vendors: <b>' + fmtNum(tot.vendorMatched) + '</b> bills matched to the Vendor master by name, <b>' + fmtNum(tot.vendorText) + '</b> keep the name as typed. Bill photos stay in AppSheet (the file name is kept).</p>' : '') +
+        (errors.length ? '<details style="margin-top:10px"><summary class="link">Show the rows that cannot be copied</summary><ul class="err-list" style="margin-top:8px">' + errors.slice(0, 50).map(e => '<li>Row ' + e.line + ': ' + esc(e.error) + '</li>').join('') + (errors.length > 50 ? '<li>... and ' + (errors.length - 50) + ' more</li>' : '') + '</ul></details>' : '') +
+        (tot.new ? '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-primary" id="maintCopy">' + icon('check') + 'Copy ' + fmtNum(tot.new) + ' bills</button></div>'
+          : '<p class="map-note" style="margin-top:12px"><b>Nothing new to copy.</b></p>');
+      if ($('#maintCopy')) $('#maintCopy').onclick = copyOldMaint;
+    } catch (e) { box.innerHTML = '<div class="form-error">' + esc(e.message) + '</div>'; $('#maintCheck').hidden = false; }
+  }
+  async function copyOldMaint() {
+    const box = $('#maintBox'), list = U.maint.list, parts = Math.ceil(list.length / PART), batch = 'm' + Date.now();
+    let saved = 0;
+    try {
+      for (let p = 0; p < parts; p++) {
+        box.innerHTML = progress('Copying part ' + (p + 1) + ' of ' + parts + ' · ' + fmtNum(saved) + ' bills copied so far', p / parts);
+        const r = await api('/api/maint/import', { rows: list.slice(p * PART, (p + 1) * PART), batch, final: p === parts - 1, fileName: U.maint.fileName });
+        saved += r.saved || 0;
+      }
+      box.innerHTML = '<div class="counts" style="margin-top:12px"><div class="c-new"><b>' + fmtNum(saved) + '</b><span>Bills copied</span></div></div><p class="map-note" style="margin-top:10px">Done. See <a href="#/maintenance">Maintenance</a> and <a href="#/maintenance/summary">Maintenance cost</a>.</p>';
+      $('#otMaint').classList.add('done');
+      toast(fmtNum(saved) + ' old bills copied.');
+      try { const r = await api('/api/data'); S.imports = r.imports || []; } catch (e) { /* the log refreshes on the next visit */ }
+    } catch (e) {
+      box.innerHTML = '<div class="form-error">' + esc(e.message) + '\n' + fmtNum(saved) + ' bills were copied before the stop. Click "Check bills" again: bills already copied are skipped.</div>';
+      $('#maintCheck').hidden = false;
+    }
+  }
   async function copyOldTrips() {
     const box = $('#tripBox'), list = U.trips.list, parts = Math.ceil(list.length / PART), batch = 'b' + Date.now();
     let saved = 0;
