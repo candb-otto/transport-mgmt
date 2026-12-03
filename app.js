@@ -92,7 +92,7 @@
     const j = await r.json().catch(() => ({ ok: false, error: 'Unexpected reply from the server (' + r.status + ').' }));
     if (r.status === 401 && path !== '/api/login' && path !== '/api/password') { logout(j.error); throw new Error(j.error); }
     if (j.code === 'MUST_CHANGE') { showPwForm(true); throw new Error(j.error); }
-    if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.code = j.code; throw e; }
+    if (!j.ok) { const e = new Error(j.error || 'Something went wrong.'); e.code = j.code; e.extra = j.extra; throw e; }
     return j;
   }
   let xlsxP = null;
@@ -198,7 +198,7 @@
   // Screens that arrive in later phases are shown as "Soon" so the team can see the whole menu.
   const SOON = {
     trips: { label: 'Trips', icon: 'route', screen: 'Trips', phase: 'Phase 2', text: 'Daily trip entry: start km filled from the vehicle\'s last end km, missed km recorded automatically, passenger count for buses, monthly running km.' },
-    fuel: { label: 'Fuel', icon: 'fuel', screen: 'Fuel', phase: 'Phase 3', text: 'Fuel entry with bunk rate, card fuelling, automatic KMPL and bunk-wise rate comparison.' },
+    fuel: { label: 'Fuel', icon: 'fuel', screen: 'Fuel', phase: 'Phase 3', text: 'Fuel entry with product, bunk price list, automatic KMPL and bunk-wise rate comparison.' },
     cleaning: { label: 'Bus Cleaning', icon: 'sparkle', screen: 'Bus Cleaning', phase: 'Phase 4', text: 'Daily cleaned Yes/No per bus and the monthly driver-wise cleaning payment.' },
     alcohol: { label: 'Alcohol Check', icon: 'glass', screen: 'Alcohol Check', phase: 'Phase 4', text: 'Daily Pass / Fail for the active drivers; a fail can be linked to a disciplinary action.' },
     halt: { label: 'Halt Allowance', icon: 'food', screen: 'Halt Allowance', phase: 'Phase 4', text: 'Halt / food allowance entries, fixed or manual amount (set in App Settings).' },
@@ -224,7 +224,7 @@
       { group: 'Drivers', items: soon(['ot'].concat(isAdmin() ? ['salary'] : [], ['accidents', 'discipline'])) }];
     if (isAdmin()) m.push({ group: 'Uploads', items: [{ href: '#/upload', label: 'Upload Data', icon: 'upload' }].concat(soon(['fastag'])) });
     if (canView()) {
-      m.push({ group: 'Reports', items: [{ href: '#/trips/running', label: 'Running KM', icon: 'chart' }, { href: '#/trips/missed', label: 'Missed KM', icon: 'alert' }, { href: '#/fuel/kmpl', label: 'KMPL', icon: 'fuel' }, { href: '#/fuel/bunks', label: 'Bunk Rates', icon: 'store' }, { href: '#/maintenance/summary', label: 'Maintenance Cost', icon: 'wrench' }].concat(soon(['reports'])) });
+      m.push({ group: 'Reports', items: [{ href: '#/trips/running', label: 'Running KM', icon: 'chart' }, { href: '#/trips/missed', label: 'Missed KM', icon: 'alert' }, { href: '#/fuel/kmpl', label: 'KMPL', icon: 'fuel' }, { href: '#/fuel/bunks', label: 'Bunk Rates', icon: 'store' }, { href: '#/fuel/rates', label: 'Fuel Price List', icon: 'sheet' }, { href: '#/maintenance/summary', label: 'Maintenance Cost', icon: 'wrench' }].concat(soon(['reports'])) });
       m.push({ group: 'Masters', items: S.order.filter(t => S.schema[t].group === 'Masters').map(t => ({ href: '#/m/' + t, label: S.schema[t].title, icon: S.schema[t].icon })) });
     }
     if (isAdmin()) m.push({ group: 'Settings and Users', items: [{ href: '#/m/Settings', label: 'App Settings', icon: 'sliders' }].concat(isSuper() ? [{ href: '#/m/Users', label: 'Users', icon: 'users' }] : []) });
@@ -311,7 +311,7 @@
       ['Vehicles', 'bus', veh.length, 'Active vehicles', byType('Bus') + ' bus · ' + byType('Car') + ' car · ' + byType('Goods Vehicle') + ' goods'],
       ['Drivers', 'idCard', active('Drivers').length, 'Active drivers', active('Drivers').filter(x => x.StayType === 'Hostel').length + ' in hostel'],
       ['Vendors', 'store', active('Vendors').length, 'Vendors', 'Maintenance, tyres, batteries'],
-      ['Bunks', 'fuel', active('Bunks').length, 'Fuel bunks', active('Bunks').map(b => b.RatePerLitre ? '₹' + b.RatePerLitre : '').filter(Boolean).join(' · ') || 'Rates not set'],
+      ['Bunks', 'fuel', active('Bunks').length, 'Fuel bunks', (d.FuelRates || []).length ? (d.FuelRates || []).length + ' rates in the price list' : 'Price list not set'],
     ].map(t => '<a class="tile" href="#/m/' + t[0] + '"><span class="tile-ico">' + icon(t[1]) + '</span><span><b>' + fmtNum(t[2]) + '</b><span>' + esc(t[3]) + '</span><small>' + esc(t[4]) + '</small></span></a>').join('') : '';
     const al = licenceAlerts();
     const alerts = '<div class="card card-pad"><h3 class="sec-title">' + icon('bell') + 'Licence alerts<small>Expired, within 15 days, within 30 days</small></h3>' +
@@ -325,7 +325,7 @@
         ['Copy masters from the old app', active('Vehicles').length > 0 && active('Drivers').length > 0, 'Upload Data > "Copy from the old AppSheet app"', '#/upload'],
         ['Check vehicle types and capacities', veh.length > 0 && veh.every(v => v.VehicleType !== 'Bus' || v.SeatingCapacity), 'Seating capacity for buses, loading capacity for goods vehicles', '#/m/Vehicles'],
         ['Driver mobile numbers and licences', active('Drivers').length > 0 && active('Drivers').every(x => x.Mobile && x.LicenceExpiry), 'Needed for alerts', '#/m/Drivers'],
-        ['Fuel bunks and rates', active('Bunks').length > 0, '2 to 3 bunks with their rate per litre', '#/m/Bunks'],
+        ['Fuel bunks and price list', active('Bunks').length > 0 && (d.FuelRates || []).length > 0, 'Your 2 to 3 bunks, then their rates in Fuel > Price list', active('Bunks').length ? '#/fuel/rates' : '#/m/Bunks'],
         ['OT slabs', active('OTSlabs').length > 0, 'Km and time slabs with amounts', '#/m/OTSlabs'],
         ['User logins', isSuper() ? (d.Users || []).filter(x => x.Active !== 'No').length > 1 : true, 'Create users and give each their entry screens', isSuper() ? '#/m/Users' : '#/home'],
       ];
@@ -377,7 +377,7 @@
     if ($('#xlBtn')) $('#xlBtn').addEventListener('click', () => downloadList(tab));
     drawRows(tab);
   }
-  const SINGULAR = { Vehicles: 'vehicle', Drivers: 'driver', Vendors: 'vendor', Bunks: 'bunk', OTSlabs: 'OT slab', Users: 'user' };
+  const SINGULAR = { Vehicles: 'vehicle', Drivers: 'driver', Vendors: 'vendor', Bunks: 'bunk', Products: 'product', OTSlabs: 'OT slab', Users: 'user' };
   const singular = t => SINGULAR[t] || t.toLowerCase();
   const colOf = (def, k) => def.cols.find(c => c.k === k) || { k: k, t: 'text', label: k === 'LastLoginAt' ? 'Last login' : k };
 

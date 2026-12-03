@@ -378,3 +378,9 @@ table.grid { width: 100%; border-collapse: collapse; }
   .content { padding: 0; }
   .card { break-inside: avoid; }
 }
+/* Fuel: bunk / product chosen with buttons when there are only a few */
+.seg.pick { display: flex; width: 100%; min-height: 40px; }
+.seg.pick button { flex: 1 1 auto; padding: 7px 10px; }
+.rate-ask { margin-top: 12px; padding: 12px 14px; background: var(--ash-100); border-radius: var(--radius-sm); line-height: 1.5; }
+.rate-ask p { margin: 0 0 6px; }
+.rate-ask p:last-child { margin: 0; }

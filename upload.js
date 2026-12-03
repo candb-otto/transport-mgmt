@@ -2,13 +2,15 @@
 (function () {
   'use strict';
   const { api, S, $, esc, icon, toast, setTitle, loadXlsx, fmtNum, todayIso, isAdmin } = window.TM;
-  const LISTS = ['Vehicles', 'Drivers', 'Vendors', 'Bunks', 'OTSlabs'];
+  const LISTS = ['Vehicles', 'Drivers', 'Vendors', 'Bunks', 'Products', 'OTSlabs'];
   const norm = s => String(s === undefined || s === null ? '' : s).toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]/g, '');
-  const U = { tab: 'Vehicles', file: null, rows: null, check: null, old: null };
+  const U = { tab: 'Vehicles', file: null, rows: null, check: null, old: null, entry: 'Fuel', entryRows: null };
 
   TM.pages.upload = function (tab) {
     if (!isAdmin()) { location.hash = '#/home'; return; }
     if (tab && LISTS.includes(tab)) { U.tab = tab; U.rows = null; U.check = null; }
+    const toEntry = tab === 'Fuel' || tab === 'Maintenance';
+    if (toEntry) U.entry = tab;
     setTitle('Upload Data', 'Uploads');
     $('#content').innerHTML = '<div class="stack">' +
       '<div class="card card-pad"><h3 class="sec-title">' + icon('history') + 'Copy from the old AppSheet app<small>One time, masters now; history in the later phases</small></h3>' +
@@ -18,6 +20,8 @@
       step(3, 'Check, then copy', 'Nothing is saved until you click Copy. Running it again only updates what changed.') + '</div>' +
       '<div class="up-form"><label class="drop" id="oldDrop">' + icon('upload') + '<div><b>Choose "Otto Transport App.xlsx"</b><br><small>or drop it here</small></div><input type="file" id="oldFile" accept=".xlsx,.xls" hidden></label></div>' +
       '<div id="oldBody" style="margin-top:16px"></div></div>' +
+
+      entryCard() +
 
       '<div class="card card-pad"><h3 class="sec-title">' + icon('sheet') + 'Upload an Excel file into a list<small>New rows are added; rows with the same key are updated</small></h3>' +
       '<div class="up-form" style="margin-bottom:14px"><label class="field"><span>List</span><select id="upTab">' + LISTS.map(t => '<option value="' + t + '"' + (t === U.tab ? ' selected' : '') + '>' + esc(S.schema[t].title) + '</option>').join('') + '</select></label>' +
@@ -32,7 +36,9 @@
     $('#tplBtn').onclick = () => template(U.tab);
     wireDrop('upDrop', 'upFile', readUpload);
     wireDrop('oldDrop', 'oldFile', readOld);
+    wireEntry();
     keyNote(); drawLog();
+    if (toEntry) setTimeout(() => $('#entryCard').scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
     if (U.old) drawOld();
   };
   const step = (n, t, s) => '<div class="up-step"><span class="up-num">' + n + '</span><div><strong>' + esc(t) + '</strong><small>' + esc(s) + '</small></div></div>';
@@ -312,6 +318,122 @@
     } catch (e) {
       box.innerHTML = '<div class="form-error">' + esc(e.message) + '\n' + fmtNum(saved) + ' trips were copied before the stop. Click "Check trips" again: trips already copied are skipped.</div>';
       $('#tripCheck').hidden = false;
+    }
+  }
+
+  // ------------------------------------------------------------ old fuel / maintenance records (Excel)
+  // Mari's own old files: filled into a template, checked, then saved in parts of 5,000. Rows already in the app are skipped.
+  const ENTRY = {
+    Fuel: { title: 'Fuel entries', icon: 'fuel', api: '/api/fuel/import', go: '#/fuel', cols: [
+      ['Date', 'Date', true, 'Date of the filling, e.g. 31-12-2025'],
+      ['VehicleNo', 'Vehicle number', true, 'As in Masters > Vehicles, e.g. TN87A5347', ['vehicleno', 'vehicle']],
+      ['ProductName', 'Product', true, 'As in Masters > Fuel Products, e.g. DIESEL, PETROL, COOLANT OIL', ['fuel', 'fueltype', 'producttype', 'productname']],
+      ['BunkName', 'Bunk', true, 'Bunk name. A name not in Fuel Bunks is kept as typed', ['bunkname', 'fuelbunk']],
+      ['OdometerKM', 'Odometer km', false, 'Needed for KMPL (Diesel / Petrol). Optional for oils'],
+      ['Litres', 'Quantity', true, 'Litres (or the product unit)', ['litres', 'liters', 'litre', 'qty', 'ltrs', 'ltr']],
+      ['Rate', 'Rate', false, 'Rate per litre. Empty = amount / quantity, or the price list rate on that date', ['rateperlitre', 'price']],
+      ['Amount', 'Amount', false, 'Empty = quantity x rate', ['value', 'totalamount']],
+      ['DriverName', 'Driver name', false, 'Matched to Drivers by name; other names are kept as typed', ['driver']],
+      ['Remarks', 'Remarks', false, '']],
+      note: c => (c.bunkText ? '<b>' + fmtNum(c.bunkText) + '</b> rows have a bunk not in Fuel Bunks: the name is kept as typed. ' : '') + (c.driverText ? '<b>' + fmtNum(c.driverText) + '</b> rows keep the driver name as typed. ' : '') +
+        (c.rateFromList ? '<b>' + fmtNum(c.rateFromList) + '</b> rows had no rate or amount: the price list rate was used. ' : '') + 'KMPL is worked out for every vehicle after the upload.' },
+    Maintenance: { title: 'Maintenance bills', icon: 'wrench', api: '/api/maint/import', extra: { source: 'Excel' }, go: '#/maintenance', cols: [
+      ['Date', 'Date', true, 'Date of the work or bill, e.g. 31-12-2025'],
+      ['VehicleNo', 'Vehicle number', true, 'As in Masters > Vehicles, or ALL for a common bill. Several numbers in one cell = common bill', ['vehicle', 'vehicleno']],
+      ['WorkLocation', 'Work done at', false, 'Internal / External / Showroom'],
+      ['BillNo', 'Bill number', false, '', ['billno']],
+      ['BillDate', 'Bill date', false, ''],
+      ['VendorName', 'Vendor', true, 'Matched to Vendors by name; other names are kept as typed', ['vendorname', 'supplier']],
+      ['Description', 'Description', true, 'What was done', ['particulars', 'work']],
+      ['Spare', 'Spare amount', false, '', ['spare', 'spares', 'sparecost', 'sparescost']],
+      ['Labour', 'Labour amount', false, '', ['labour', 'labor', 'labourcost']],
+      ['Total', 'Bill total', true, 'Empty = spare + labour', ['total', 'totalamount', 'amount']],
+      ['OdometerKM', 'Odometer km', false, ''],
+      ['Remarks', 'Remarks', false, '']],
+      note: c => (c.common ? '<b>' + fmtNum(c.common) + '</b> bills are common bills (ALL VEHICLES). ' : '') + (c.unknownVehicle ? '<b>' + fmtNum(c.unknownVehicle) + '</b> bills are for vehicle numbers not in Vehicles: the number is kept as typed. ' : '') +
+        'Vendors: <b>' + fmtNum(c.vendorMatched || 0) + '</b> matched to the Vendor master, <b>' + fmtNum(c.vendorText || 0) + '</b> keep the name as typed. A bill with the same date, vehicle, bill number, vendor and total as a saved one is skipped.' },
+  };
+  function entryCard() {
+    const e = ENTRY[U.entry];
+    return '<div class="card card-pad" id="entryCard"><h3 class="sec-title">' + icon('upload') + 'Upload old Fuel or Maintenance records<small>From your own Excel files; rows already in the app are skipped</small></h3>' +
+      '<div class="up-form" style="margin-bottom:14px"><div class="seg" id="entryPick">' + Object.keys(ENTRY).map(k => '<button type="button" data-e="' + k + '" class="' + (k === U.entry ? 'on' : '') + '">' + icon(ENTRY[k].icon) + esc(ENTRY[k].title) + '</button>').join('') + '</div>' +
+      '<button class="btn" id="entryTpl">' + icon('download') + 'Download template</button></div>' +
+      '<div class="map-note">Copy your old rows into the template (keep the headings). Required: ' + e.cols.filter(c => c[2]).map(c => '<b>' + esc(c[1]) + '</b>').join(', ') + '. The "How to fill" sheet explains each column.</div>' +
+      '<div class="up-form" style="margin-top:12px"><label class="drop" id="entryDrop">' + icon('upload') + '<div><b>Choose the filled ' + esc(e.title.toLowerCase()) + ' file</b><br><small>.xlsx, .xls or .csv - first sheet is read</small></div><input type="file" id="entryFile" accept=".xlsx,.xls,.csv" hidden></label></div>' +
+      '<div id="entryBody" style="margin-top:16px"></div></div>';
+  }
+  function wireEntry() {
+    document.querySelectorAll('#entryPick [data-e]').forEach(b => b.onclick = () => { U.entry = b.dataset.e; U.entryRows = null; $('#entryCard').outerHTML = entryCard(); wireEntry(); });
+    $('#entryTpl').onclick = entryTemplate;
+    wireDrop('entryDrop', 'entryFile', readEntryFile);
+  }
+  async function entryTemplate() {
+    try {
+      const X = await loadXlsx(), e = ENTRY[U.entry];
+      const head = e.cols.map(c => c[1] + (c[2] ? ' *' : ''));
+      const ws = X.utils.aoa_to_sheet([head]);
+      ws['!cols'] = head.map(h => ({ wch: Math.max(14, h.length + 4) }));
+      head.forEach((h, i) => { ws[X.utils.encode_cell({ r: 0, c: i })].s = { font: { bold: true, color: { rgb: '0B2014' } }, fill: { fgColor: { rgb: 'F8A51A' } } }; });
+      const hs = X.utils.aoa_to_sheet([['Column', 'Required', 'What to fill']].concat(e.cols.map(c => [c[1], c[2] ? 'Yes' : '', c[3]])));
+      hs['!cols'] = [{ wch: 22 }, { wch: 10 }, { wch: 90 }];
+      ['A1', 'B1', 'C1'].forEach(a => { hs[a].s = { font: { bold: true, color: { rgb: '0B2014' } }, fill: { fgColor: { rgb: 'F8A51A' } } }; });
+      const wb = X.utils.book_new();
+      X.utils.book_append_sheet(wb, ws, e.title.slice(0, 30));
+      X.utils.book_append_sheet(wb, hs, 'How to fill');
+      X.writeFile(wb, e.title + ' - upload template.xlsx');
+    } catch (err) { toast(err.message, true); }
+  }
+  async function readEntryFile(file) {
+    const box = $('#entryBody'), e = ENTRY[U.entry];
+    box.innerHTML = '<div class="loading" style="padding:20px">' + icon('loader') + 'Reading ' + esc(file.name) + '...</div>';
+    try {
+      const X = await loadXlsx(), wb = X.read(await file.arrayBuffer(), { type: 'array' });
+      const grid = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: true, blankrows: false });
+      const match = h => { const v = norm(h); if (!v) return null; return e.cols.find(c => norm(c[1]) === v || norm(c[0]) === v || (c[4] || []).includes(v)) || null; };
+      const hr = grid.findIndex(r => r.filter(x => match(x)).length >= 3);
+      if (hr < 0) throw new Error('The column headings were not found in the first sheet. Download the template and keep its headings.');
+      const map = grid[hr].map(match);
+      const missing = e.cols.filter(c => c[2] && !map.includes(c) && !(c[0] === 'Total' && map.some(m => m && (m[0] === 'Spare' || m[0] === 'Labour')))).map(c => c[1]);
+      if (missing.length) throw new Error('Required column(s) missing: ' + missing.join(', ') + '.');
+      const rows = [];
+      for (let r = hr + 1; r < grid.length; r++) {
+        const o = { __line: r + 1 }; let any = false;
+        map.forEach((c, i) => { if (c && String(grid[r][i]).trim() !== '') { o[c[0]] = grid[r][i]; any = true; } });
+        if (any) rows.push(o);
+      }
+      if (!rows.length) throw new Error('The file has headings but no rows.');
+      U.entryRows = { kind: U.entry, rows, fileName: file.name };
+      const parts = Math.ceil(rows.length / PART), tot = {}, errors = [];
+      for (let p = 0; p < parts; p++) {
+        box.innerHTML = progress('Checking part ' + (p + 1) + ' of ' + parts + ' (' + fmtNum(rows.length) + ' rows in the file)', p / parts);
+        const r = await api(e.api, Object.assign({ dryRun: true, rows: rows.slice(p * PART, (p + 1) * PART) }, e.extra || {}));
+        Object.entries(r.counts).forEach(([k, v]) => { tot[k] = (tot[k] || 0) + v; });
+        errors.push(...r.errors);
+      }
+      box.innerHTML = '<div class="counts"><div class="c-new"><b>' + fmtNum(tot.new || 0) + '</b><span>New rows to save</span></div><div><b>' + fmtNum(tot.dup || 0) + '</b><span>Already in the app</span></div>' +
+        '<div class="' + (tot.error ? 'c-error' : '') + '"><b>' + fmtNum(tot.error || 0) + '</b><span>Cannot be saved</span></div></div>' +
+        (tot.new ? '<p class="map-note" style="margin:12px 0 0">' + e.note(tot) + '</p>' : '') +
+        (errors.length ? '<h4 style="margin:16px 0 8px;font-size:13px">Rows with problems' + (errors.length > 50 ? ' (first 50 of ' + errors.length + ')' : '') + '</h4><div class="table-wrap"><table class="grid"><thead><tr><th class="num">Row in file</th><th>Problem</th></tr></thead><tbody>' +
+          errors.slice(0, 50).map(x => '<tr><td class="num">' + x.line + '</td><td>' + esc(x.error) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
+        '<div class="up-form" style="margin-top:14px">' + (tot.new ? '<button class="btn btn-primary" id="entryGo">' + icon('check') + 'Save ' + fmtNum(tot.new) + ' row' + (tot.new === 1 ? '' : 's') + ' to ' + esc(e.title) + '</button>' : '<span class="pill good">Nothing new to save</span>') +
+        (tot.error ? '<span class="muted" style="font-size:13px">Rows with problems are skipped. Fix them in the file and upload it again (saved rows are not doubled).</span>' : '') + '</div>';
+      if ($('#entryGo')) $('#entryGo').onclick = saveEntryFile;
+    } catch (err) { box.innerHTML = '<div class="form-error">' + esc(err.message) + '</div>'; }
+  }
+  async function saveEntryFile() {
+    const box = $('#entryBody'), d = U.entryRows, e = ENTRY[d.kind], parts = Math.ceil(d.rows.length / PART), batch = 'e' + Date.now();
+    let saved = 0;
+    try {
+      for (let p = 0; p < parts; p++) {
+        box.innerHTML = progress('Saving part ' + (p + 1) + ' of ' + parts + ' · ' + fmtNum(saved) + ' rows saved so far', p / parts);
+        const r = await api(e.api, Object.assign({ rows: d.rows.slice(p * PART, (p + 1) * PART), batch, final: p === parts - 1, fileName: d.fileName }, e.extra || {}));
+        saved += r.saved || 0;
+      }
+      box.innerHTML = '<div class="counts"><div class="c-new"><b>' + fmtNum(saved) + '</b><span>Rows saved</span></div></div><p class="map-note" style="margin-top:10px">Done. <a href="' + e.go + '">Open ' + esc(e.title) + '</a></p>';
+      toast(fmtNum(saved) + ' ' + e.title.toLowerCase() + ' saved.');
+      await refreshLog();
+    } catch (err) {
+      box.innerHTML = '<div class="form-error">' + esc(err.message) + '\n' + fmtNum(saved) + ' rows were saved before the stop. Choose the file again: saved rows are skipped.</div>';
     }
   }
 

@@ -54,7 +54,7 @@
     return (main.length ? '<optgroup label="Maintenance vendors">' + main.map(opt).join('') + '</optgroup>' : '') + (rest.length ? '<optgroup label="Other vendors">' + rest.map(opt).join('') + '</optgroup>' : '');
   }
   function fields(k, edit) {
-    const oldVeh = edit && !k.VehicleID, oldVen = edit && !k.VendorID;
+    const oldVeh = edit && !k.VehicleID, oldVen = edit && !k.VendorID, oldBill = edit && k.Source && k.Source !== 'App';
     return '<label class="field"><span>Date<i class="req">*</i></span><input class="input" type="date" name="Date" max="' + esc(M.meta.today) + '" value="' + esc(k.Date || M.meta.today) + '"></label>' +
       '<label class="field"><span>Vehicle<i class="req">*</i></span><select class="input" name="VehicleID">' + (oldVeh ? '<option value="">' + esc(k.VehicleNo || '-') + ' (not in the Vehicle master)</option>' : '<option value="">Choose vehicle</option>') + vehicleOptions(k.VehicleID, edit) + '</select></label>' +
       '<label class="field"><span>Work done at</span><select class="input" name="WorkLocation">' + ['Internal', 'External', 'Showroom'].map(w => '<option' + ((k.WorkLocation || 'Internal') === w ? ' selected' : '') + '>' + w + '</option>').join('') + '</select></label>' +
@@ -65,27 +65,26 @@
         '<datalist id="mDescList">' + (M.meta.descriptions || []).map(x => '<option value="' + esc(x) + '">').join('') + '</datalist></label>' +
       '<label class="field"><span>Spare amount (₹)</span><input class="input" type="number" inputmode="decimal" step="any" min="0" name="SpareAmount" value="' + esc(k.SpareAmount ?? '') + '"></label>' +
       '<label class="field"><span>Labour amount (₹)</span><input class="input" type="number" inputmode="decimal" step="any" min="0" name="LabourAmount" value="' + esc(k.LabourAmount ?? '') + '"></label>' +
-      '<label class="field"><span>Total (₹)</span><input class="input" name="Total" readonly tabindex="-1" placeholder="Spare + labour"></label>' +
-      '<label class="field m-odo"><span>Odometer at service (km)</span><input class="input" type="number" inputmode="decimal" step="any" name="OdometerKM" value="' + esc(k.OdometerKM ?? '') + '" placeholder="Optional"><small class="m-last">&nbsp;</small></label>' +
+      '<label class="field"><span>Bill total (₹)<i class="req">*</i></span><input class="input" type="number" inputmode="decimal" step="any" min="0" name="TotalAmount" value="' + esc(k.TotalAmount ?? '') + '"><small class="muted">Spare + labour, or type the total</small></label>' +
+      '<label class="field m-odo"><span>Odometer at service (km)' + (oldBill ? '' : '<i class="req">*</i>') + '</span><input class="input" type="number" inputmode="decimal" step="any" name="OdometerKM" value="' + esc(k.OdometerKM ?? '') + '"' + (oldBill ? ' placeholder="Optional (old bill)"' : '') + '><small class="m-last">&nbsp;</small></label>' +
       '<label class="field span-2"><span>Remarks</span><input class="input" name="Remarks" placeholder="Optional" value="' + esc(k.Remarks || '') + '"></label>';
   }
   function wire(f) {
     TM.searchSelect(f.VehicleID, 'Search vehicle, or type "all"');
     TM.searchSelect(f.VendorID, 'Search vendor');
     const calc = () => {
-      const sp = Number(f.SpareAmount.value) || 0, lb = Number(f.LabourAmount.value) || 0;
-      f.Total.value = f.SpareAmount.value !== '' || f.LabourAmount.value !== '' ? '₹' + r2(sp + lb).toLocaleString('en-IN') : '';
-      const id = f.VehicleID.value, all = id === ALL, t = M.meta.trip[id];
+        const id = f.VehicleID.value, all = id === ALL, t = M.meta.trip[id];
       f.querySelector('.m-odo').hidden = all;
       f.querySelector('.m-last').innerHTML = t && !all ? 'Last trip end km ' + fmtNum(t.km) + ' (' + esc(fmtDate(t.d)) + ')' : all ? '' : '&nbsp;';
     };
     f.VehicleID.addEventListener('change', calc);
-    ['SpareAmount', 'LabourAmount'].forEach(k => f[k].addEventListener('input', calc));
+    // Spare + labour fill the total; with neither, the total is typed.
+    ['SpareAmount', 'LabourAmount'].forEach(k => f[k].addEventListener('input', () => { if (f.SpareAmount.value !== '' || f.LabourAmount.value !== '') f.TotalAmount.value = r2((Number(f.SpareAmount.value) || 0) + (Number(f.LabourAmount.value) || 0)); }));
     ['Description', 'BillNo'].forEach(k => f[k].addEventListener('input', () => { const p = f[k].selectionStart; f[k].value = f[k].value.toUpperCase(); try { f[k].setSelectionRange(p, p); } catch (e) { /* not a text field */ } }));
     calc();
   }
   const rowOf = f => ({ Date: f.Date.value, VehicleID: f.VehicleID.value, WorkLocation: f.WorkLocation.value, VendorID: f.VendorID.value, BillNo: f.BillNo.value, BillDate: f.BillDate.value,
-    Description: f.Description.value, SpareAmount: f.SpareAmount.value, LabourAmount: f.LabourAmount.value, OdometerKM: f.VehicleID.value === ALL ? '' : f.OdometerKM.value, Remarks: f.Remarks.value });
+    Description: f.Description.value, SpareAmount: f.SpareAmount.value, LabourAmount: f.LabourAmount.value, TotalAmount: f.TotalAmount.value, OdometerKM: f.VehicleID.value === ALL ? '' : f.OdometerKM.value, Remarks: f.Remarks.value });
 
   function drawForm(keep) {
     const card = $('#mFormCard'); if (!card) return;
@@ -105,7 +104,8 @@
     err.hidden = true;
     const row = rowOf(f);
     const miss = [['Date', 'date'], ['VehicleID', 'vehicle'], ['VendorID', 'vendor'], ['Description', 'description']].filter(x => String(row[x[0]]).trim() === '').map(x => x[1]);
-    if (row.SpareAmount === '' && row.LabourAmount === '') miss.push('spare or labour amount');
+    if (String(row.TotalAmount).trim() === '') miss.push('bill total');
+    if (row.VehicleID !== ALL && String(row.OdometerKM).trim() === '') miss.push('odometer km');
     if (miss.length) { err.textContent = 'Please fill in: ' + miss.join(', ') + '.'; err.hidden = false; return; }
     b.disabled = true; b.innerHTML = icon('loader', 'spin-i') + 'Saving...';
     try {
@@ -141,7 +141,7 @@
         vehicles().slice().sort((a, b) => a.VehicleNo.localeCompare(b.VehicleNo)).map(v => '<option value="' + esc(v.VehicleID) + '"' + (st.vehicle === v.VehicleID ? ' selected' : '') + '>' + esc(v.VehicleNo) + '</option>').join('') + '</select>' +
       '<select id="mVen"><option value="">All vendors</option>' + vendorOptions(st.vendor, true) + '</select>' +
       '<select id="mLoc" class="input" style="width:auto"><option value="">Any place</option>' + ['Internal', 'External', 'Showroom'].map(w => '<option' + (st.location === w ? ' selected' : '') + '>' + w + '</option>').join('') + '</select>' +
-      '<span class="grow"></span>' + (isSuper() ? '<button class="btn" id="mXl">' + icon('download') + 'Excel</button>' : '') + '</div><div id="mBody"><div class="loading">' + icon('loader') + 'Loading bills...</div></div>';
+      '<span class="grow"></span>' + (isAdmin() ? '<a class="btn" href="#/upload/Maintenance">' + icon('upload') + 'Upload old bills</a>' : '') + (isSuper() ? '<button class="btn" id="mXl">' + icon('download') + 'Excel</button>' : '') + '</div><div id="mBody"><div class="loading">' + icon('loader') + 'Loading bills...</div></div>';
     TM.hydrate(c);
     let tmr;
     $('#mq').oninput = e => { clearTimeout(tmr); tmr = setTimeout(() => { st.q = e.target.value; st.page = 1; loadList(); }, 350); };
@@ -175,7 +175,7 @@
       const head = '<tr><th>Date</th><th>Vehicle</th><th>Vendor</th><th>Bill no</th><th>Description</th><th class="num">Spare</th><th class="num">Labour</th><th class="num">Total</th><th>Bill ID</th></tr>';
       const body = r.rows.map(x => '<tr class="' + (isAdmin() ? 'click' : '') + '" data-id="' + esc(x.MaintID) + '"><td class="key-cell">' + esc(fmtDate(x.Date)) + '</td><td>' + vcell(x) + '</td><td>' + esc(x.VendorName || '-') + (x.WorkLocation && x.WorkLocation !== 'Internal' ? '<br><small class="muted">' + esc(x.WorkLocation) + '</small>' : '') + '</td>' +
         '<td>' + esc(x.BillNo || '-') + '</td><td>' + esc(x.Description) + (x.Remarks ? '<br><small class="muted">' + esc(x.Remarks) + '</small>' : '') + '</td><td class="num">' + rs(x.SpareAmount || null) + '</td><td class="num">' + rs(x.LabourAmount || null) + '</td><td class="num"><b>' + rs(x.TotalAmount) + '</b></td>' +
-        '<td class="id-cell">' + esc(x.MaintID) + (x.Source === 'AppSheet' ? '<br><small>old app</small>' : '') + '</td></tr>').join('');
+        '<td class="id-cell">' + esc(x.MaintID) + (x.Source === 'AppSheet' ? '<br><small>old app</small>' : x.Source === 'Excel' ? '<br><small>Excel</small>' : '') + '</td></tr>').join('');
       box.innerHTML = '<div class="sum-bar"><span><b>' + fmtNum(r.total) + '</b> bill' + (r.total === 1 ? '' : 's') + '</span><span>Spare <b>' + rs(r.spare) + '</b></span><span>Labour <b>' + rs(r.labour) + '</b></span><span>Total <b>' + rs(r.amount) + '</b></span><span class="muted">' + (st.month ? TM.monthName(st.month) : 'All months') + ' · ' + fmtNum(r.allRows) + ' bills in the sheet</span></div>' +
         (r.rows.length ? '<div class="table-wrap"><table class="grid cards"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' + TM.pager(r.page, r.pages, r.total, r.total)
           : '<div class="empty">' + icon('wrench') + '<p>No bills match these filters.</p></div>');
@@ -189,7 +189,7 @@
     try {
       const [X, r] = await Promise.all([loadXlsx(), api('/api/maint/list?' + query({ all: 1 }))]);
       const head = ['Bill ID', 'Date', 'Vehicle', 'Work done at', 'Vendor', 'Bill no', 'Bill date', 'Description', 'Spare', 'Labour', 'Total', 'Odometer km', 'Remarks', 'Source', 'Entered by', 'Entered at'];
-      TM.xlFile(X, 'Maintenance', head, r.rows.map(x => [x.MaintID, fmtDate(x.Date), x.VehicleNo, x.WorkLocation, x.VendorName, x.BillNo, x.BillDate ? fmtDate(x.BillDate) : '', x.Description, x.SpareAmount, x.LabourAmount, x.TotalAmount, x.OdometerKM, x.Remarks, x.Source === 'AppSheet' ? 'Old app' : 'App', x.CreatedBy, x.CreatedAt]),
+      TM.xlFile(X, 'Maintenance', head, r.rows.map(x => [x.MaintID, fmtDate(x.Date), x.VehicleNo, x.WorkLocation, x.VendorName, x.BillNo, x.BillDate ? fmtDate(x.BillDate) : '', x.Description, x.SpareAmount, x.LabourAmount, x.TotalAmount, x.OdometerKM, x.Remarks, x.Source === 'AppSheet' ? 'Old app' : x.Source || 'App', x.CreatedBy, x.CreatedAt]),
         'Maintenance ' + (M.list.month || 'all') + ' ' + todayIso() + '.xlsx');
     } catch (e) { toast(e.message, true); }
     finally { b.disabled = false; }
