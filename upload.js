@@ -410,26 +410,28 @@
         Object.entries(r.counts).forEach(([k, v]) => { tot[k] = (tot[k] || 0) + v; });
         errors.push(...r.errors);
       }
-      box.innerHTML = '<div class="counts"><div class="c-new"><b>' + fmtNum(tot.new || 0) + '</b><span>New rows to save</span></div><div><b>' + fmtNum(tot.dup || 0) + '</b><span>Already in the app</span></div>' +
+      const todo = (tot.new || 0) + (tot.update || 0);
+      box.innerHTML = '<div class="counts"><div class="c-new"><b>' + fmtNum(tot.new || 0) + '</b><span>New rows to save</span></div>' + (tot.update !== undefined ? '<div class="c-update"><b>' + fmtNum(tot.update) + '</b><span>Saved rows to fill in</span></div>' : '') + '<div><b>' + fmtNum(tot.dup || 0) + '</b><span>Already the same</span></div>' +
         '<div class="' + (tot.error ? 'c-error' : '') + '"><b>' + fmtNum(tot.error || 0) + '</b><span>Cannot be saved</span></div></div>' +
+        (tot.update ? '<p class="map-note" style="margin:12px 0 0"><b>' + fmtNum(tot.update) + '</b> rows are already saved (same vehicle, date, product and quantity) from an earlier upload: their odometer, and an empty driver or remarks, are filled in from this file. KMPL is worked out again.</p>' : '') +
         (tot.new ? '<p class="map-note" style="margin:12px 0 0">' + e.note(tot) + '</p>' : '') +
         (errors.length ? '<h4 style="margin:16px 0 8px;font-size:13px">Rows with problems' + (errors.length > 50 ? ' (first 50 of ' + errors.length + ')' : '') + '</h4><div class="table-wrap"><table class="grid"><thead><tr><th class="num">Row in file</th><th>Problem</th></tr></thead><tbody>' +
           errors.slice(0, 50).map(x => '<tr><td class="num">' + x.line + '</td><td>' + esc(x.error) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
-        '<div class="up-form" style="margin-top:14px">' + (tot.new ? '<button class="btn btn-primary" id="entryGo">' + icon('check') + 'Save ' + fmtNum(tot.new) + ' row' + (tot.new === 1 ? '' : 's') + ' to ' + esc(e.title) + '</button>' : '<span class="pill good">Nothing new to save</span>') +
+        '<div class="up-form" style="margin-top:14px">' + (todo ? '<button class="btn btn-primary" id="entryGo">' + icon('check') + 'Save ' + [tot.new ? fmtNum(tot.new) + ' new' : '', tot.update ? fmtNum(tot.update) + ' updates' : ''].filter(Boolean).join(' + ') + ' to ' + esc(e.title) + '</button>' : '<span class="pill good">Nothing new to save</span>') +
         (tot.error ? '<span class="muted" style="font-size:13px">Rows with problems are skipped. Fix them in the file and upload it again (saved rows are not doubled).</span>' : '') + '</div>';
       if ($('#entryGo')) $('#entryGo').onclick = saveEntryFile;
     } catch (err) { box.innerHTML = '<div class="form-error">' + esc(err.message) + '</div>'; }
   }
   async function saveEntryFile() {
     const box = $('#entryBody'), d = U.entryRows, e = ENTRY[d.kind], parts = Math.ceil(d.rows.length / PART), batch = 'e' + Date.now();
-    let saved = 0;
+    let saved = 0, updated = 0;
     try {
       for (let p = 0; p < parts; p++) {
-        box.innerHTML = progress('Saving part ' + (p + 1) + ' of ' + parts + ' · ' + fmtNum(saved) + ' rows saved so far', p / parts);
+        box.innerHTML = progress('Saving part ' + (p + 1) + ' of ' + parts + ' · ' + fmtNum(saved + updated) + ' rows saved so far', p / parts);
         const r = await api(e.api, Object.assign({ rows: d.rows.slice(p * PART, (p + 1) * PART), batch, final: p === parts - 1, fileName: d.fileName }, e.extra || {}));
-        saved += r.saved || 0;
+        saved += r.saved || 0; updated += r.updated || 0;
       }
-      box.innerHTML = '<div class="counts"><div class="c-new"><b>' + fmtNum(saved) + '</b><span>Rows saved</span></div></div><p class="map-note" style="margin-top:10px">Done. <a href="' + e.go + '">Open ' + esc(e.title) + '</a></p>';
+      box.innerHTML = '<div class="counts"><div class="c-new"><b>' + fmtNum(saved) + '</b><span>New rows saved</span></div>' + (updated ? '<div class="c-update"><b>' + fmtNum(updated) + '</b><span>Rows filled in</span></div>' : '') + '</div><p class="map-note" style="margin-top:10px">Done. <a href="' + e.go + '">Open ' + esc(e.title) + '</a></p>';
       toast(fmtNum(saved) + ' ' + e.title.toLowerCase() + ' saved.');
       await refreshLog();
     } catch (err) {
