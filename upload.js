@@ -158,7 +158,7 @@
 
   // ------------------------------------------------------------ old AppSheet file
   // Old tab -> what happens with it. "later" tabs are copied when their screens are built.
-  const LATER = { 'Cleaning': 'Phase 4 (Bus cleaning + alcohol check)', 'General Checkup': 'Later, with the service due alerts (24 checkups)',
+  const LATER = { 'General Checkup': 'Later, with the service due alerts (24 checkups)',
     'Tyre': 'Phase 5 (Tyres; vendor names are taken now)', 'Tyre Change': 'Phase 5 (Tyre fitting)', 'Rebutton Bills': 'Phase 5 (Retreads; vendor names are taken now)', 'Rebutton': 'Phase 5 (Retreads)',
     'Battery': 'Phase 5 (Batteries; vendor names are taken now)', 'Battery Change': 'Phase 5 (Battery changes)', 'OT Slab': 'Enter the slabs in Masters > OT Slabs (the old tab is a free layout)' };
   const up = s => String(s === undefined || s === null ? '' : s).trim().replace(/\s+/g, ' ').toUpperCase();
@@ -195,9 +195,12 @@
         '<button class="btn" id="tripCheck">' + icon('search') + 'Check trips</button><div style="flex-basis:100%" id="tripBox"></div></div>' : '') +
       (o.names.includes('Maintenance') ? '<div class="app-tab" id="otMaint"><span class="tile-ico">' + icon('wrench') + '</span><div class="what"><strong>Maintenance - the old bills</strong><small>From the old "Maintenance" tab. Copy Vehicles and Vendors first (vendor names are matched by name). Bills already copied are skipped, so you can run this again later.</small></div>' +
         '<button class="btn" id="maintCheck">' + icon('search') + 'Check bills</button><div style="flex-basis:100%" id="maintBox"></div></div>' : '') +
+      (o.names.includes('Cleaning') ? '<div class="app-tab" id="otChk"><span class="tile-ico">' + icon('sparkle') + '</span><div class="what"><strong>Daily checks - the old cleaning sheet</strong><small>From the old "Cleaning" tab: bus cleaned, uniform and alcohol status. Copy Vehicles and Drivers first (drivers are matched by name). Unticked = No / Fail. Rows already copied are skipped, so you can run this again later.</small></div>' +
+        '<button class="btn" id="chkCheck">' + icon('search') + 'Check daily checks</button><div style="flex-basis:100%" id="chkBox"></div></div>' : '') +
       later.map(n => '<div class="app-tab later"><span class="tile-ico" style="background:var(--g-100);color:var(--g-500)">' + icon('clock') + '</span><div class="what"><strong>' + esc(n) + '</strong><small>' + esc(LATER[n]) + '</small></div></div>').join('') + '</div>';
     if ($('#tripCheck')) $('#tripCheck').onclick = () => { $('#tripCheck').hidden = true; checkOldTrips(); };
     if ($('#maintCheck')) $('#maintCheck').onclick = () => { $('#maintCheck').hidden = true; checkOldMaint(); };
+    if ($('#chkCheck')) $('#chkCheck').onclick = () => { $('#chkCheck').hidden = true; checkOldChecks(); };
     body.querySelectorAll('[data-clean]').forEach(b => b.onclick = () => vendorCleanFile(o.targets[Number(b.dataset.clean)].rows));
     body.querySelectorAll('[data-check]').forEach(b => b.onclick = () => {
       const i = Number(b.dataset.check), t = o.targets[i];
@@ -283,6 +286,55 @@
           : '<p class="map-note" style="margin-top:12px"><b>Nothing new to copy.</b></p>');
       if ($('#maintCopy')) $('#maintCopy').onclick = copyOldMaint;
     } catch (e) { box.innerHTML = '<div class="form-error">' + esc(e.message) + '</div>'; $('#maintCheck').hidden = false; }
+  }
+  // ------------------------------------------------------------ old cleaning sheet -> daily checks
+  async function checkOldChecks() {
+    const box = $('#chkBox');
+    box.innerHTML = '<div class="loading" style="padding:16px">' + icon('loader') + 'Reading the cleaning sheet...</div>';
+    try {
+      const X = await loadXlsx();
+      const wb = X.read(await U.old.fileObj.arrayBuffer(), { type: 'array', sheets: ['Cleaning'] });
+      const raw = X.utils.sheet_to_json(wb.Sheets['Cleaning'], { defval: '', raw: true });
+      const stamp = v => { if (typeof v === 'number' && v > 20000) { const d = new Date(Math.round((v - 25569) * 86400000)); return d.toISOString().slice(0, 16).replace('T', ' '); } return String(v || '').trim(); };
+      const list = raw.map((r, i) => ({ __line: i + 2, OldID: String(r['Unique ID'] ?? '').trim(), Date: r['Date'], VehicleNo: String(r['Vehicle No'] ?? '').trim(), DriverName: String(r['Driver Name'] ?? '').trim(), Route: String(r['Route'] ?? ''),
+        Cleaned: r['Cleanig Status'] ?? r['Cleaning Status'], Uniform: r['Uniform Status'], Alcohol: r['Alchocol Status'] ?? r['Alcohol Status'], Remarks: String(r['Remarks'] ?? ''), OldUser: String(r['Useremail'] || '').trim(), OldTime: stamp(r['Timestamp']) }))
+        .filter(r => r.OldID || r.DriverName);
+      const dnum = v => typeof v === 'number' ? v : 99999;
+      list.sort((a, b) => dnum(a.Date) - dnum(b.Date));
+      U.chk = { list, fileName: U.old.file + ' (Cleaning)' };
+      const tot = { new: 0, dup: 0, error: 0, driverMatched: 0, driverText: 0, vehicleText: 0 }, errors = [];
+      const parts = Math.ceil(list.length / PART);
+      for (let p = 0; p < parts; p++) {
+        box.innerHTML = progress('Checking part ' + (p + 1) + ' of ' + parts + ' (' + fmtNum(list.length) + ' rows in the file)', p / parts);
+        const r = await api('/api/checks/import', { dryRun: true, rows: list.slice(p * PART, (p + 1) * PART) });
+        Object.keys(tot).forEach(k => { tot[k] += r.counts[k] || 0; });
+        errors.push(...r.errors);
+      }
+      box.innerHTML = '<div class="counts" style="margin-top:12px"><div class="c-new"><b>' + fmtNum(tot.new) + '</b><span>New checks to copy</span></div><div><b>' + fmtNum(tot.dup) + '</b><span>Already in the app</span></div>' +
+        '<div class="' + (tot.error ? 'c-error' : '') + '"><b>' + fmtNum(tot.error) + '</b><span>Cannot be copied</span></div></div>' +
+        (tot.new ? '<p class="map-note" style="margin:12px 0 0">Drivers: <b>' + fmtNum(tot.driverMatched) + '</b> rows matched to the Driver master by name, <b>' + fmtNum(tot.driverText) + '</b> keep the name as typed. ' +
+          (tot.vehicleText ? '<b>' + fmtNum(tot.vehicleText) + '</b> rows have a vehicle number not in Vehicles (kept as typed). ' : '') + 'Unticked boxes are copied as No (cleaning, uniform) and Fail (alcohol). The verified-by signatures stay in AppSheet.</p>' : '') +
+        (errors.length ? '<details style="margin-top:10px"><summary class="link">Show the rows that cannot be copied</summary><ul class="err-list" style="margin-top:8px">' + errors.slice(0, 50).map(e => '<li>Row ' + e.line + ': ' + esc(e.error) + '</li>').join('') + '</ul></details>' : '') +
+        (tot.new ? '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-primary" id="chkCopy">' + icon('check') + 'Copy ' + fmtNum(tot.new) + ' checks</button></div>' : '<p class="map-note" style="margin-top:12px"><b>Nothing new to copy.</b></p>');
+      if ($('#chkCopy')) $('#chkCopy').onclick = copyOldChecks;
+    } catch (e) { box.innerHTML = '<div class="form-error">' + esc(e.message) + '</div>'; $('#chkCheck').hidden = false; }
+  }
+  async function copyOldChecks() {
+    const box = $('#chkBox'), list = U.chk.list, parts = Math.ceil(list.length / PART), batch = 'c' + Date.now();
+    let saved = 0;
+    try {
+      for (let p = 0; p < parts; p++) {
+        box.innerHTML = progress('Copying part ' + (p + 1) + ' of ' + parts + ' · ' + fmtNum(saved) + ' checks copied so far', p / parts);
+        const r = await api('/api/checks/import', { rows: list.slice(p * PART, (p + 1) * PART), batch, final: p === parts - 1, fileName: U.chk.fileName });
+        saved += r.saved || 0;
+      }
+      box.innerHTML = '<div class="counts" style="margin-top:12px"><div class="c-new"><b>' + fmtNum(saved) + '</b><span>Checks copied</span></div></div><p class="map-note" style="margin-top:10px">Done. See <a href="#/checks/list">Checks list</a> and <a href="#/checks/report">Cleaning & Alcohol report</a>.</p>';
+      $('#otChk').classList.add('done');
+      toast(fmtNum(saved) + ' old daily checks copied.');
+    } catch (e) {
+      box.innerHTML = '<div class="form-error">' + esc(e.message) + '\n' + fmtNum(saved) + ' checks were copied before the stop. Click "Check daily checks" again: rows already copied are skipped.</div>';
+      $('#chkCheck').hidden = false;
+    }
   }
   async function copyOldMaint() {
     const box = $('#maintBox'), list = U.maint.list, parts = Math.ceil(list.length / PART), batch = 'm' + Date.now();

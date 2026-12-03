@@ -188,7 +188,7 @@
   }
   async function loadData(fresh) {
     const r = await api('/api/data' + (fresh ? '?fresh=1' : ''));
-    S.user = r.user; S.schema = r.schema; S.order = r.order; S.data = r.data; S.imports = r.imports || []; S.problems = r.problems || [];
+    S.user = r.user; S.schema = r.schema; S.order = r.order; S.data = r.data; S.imports = r.imports || []; S.problems = r.problems || []; S.filesOn = !!r.filesOn;
     const b = $('#banner');
     b.hidden = !S.problems.length;
     b.innerHTML = S.problems.length ? icon('alert') + '<div><strong>Please check the Google Sheet:</strong><br>' + S.problems.map(esc).join('<br>') + '</div>' : '';
@@ -217,14 +217,15 @@
     const mine = s => canView() || (s.screen && S.user.Screens.includes(s.screen));
     const soon = keys => keys.filter(k => mine(SOON[k])).map(k => ({ href: '#/soon/' + k, label: SOON[k].label, icon: SOON[k].icon, soon: true }));
     const real = (k, href) => mine(SOON[k]) ? [{ href, label: SOON[k].label, icon: SOON[k].icon }] : [];
-    const trips = real('trips', '#/trips').concat(real('fuel', '#/fuel'));
-    const m = [{ items: [{ href: '#/home', label: 'Dashboard', icon: 'home' }] },
-      { group: 'Daily Entries', items: trips.concat(soon(['cleaning', 'alcohol', 'halt'])) },
-      { group: 'Maintenance and Assets', items: real('maintenance', '#/maintenance').concat(soon(['tyres', 'batteries', 'documents'])) },
+    const has = sc => canView() || S.user.Screens.includes(sc);
+    const trips = real('trips', '#/trips').concat(real('fuel', '#/fuel'), has('Bus Cleaning') || has('Alcohol Check') ? [{ href: '#/checks', label: 'Daily Check', icon: 'sparkle' }] : [], real('halt', '#/halt'));
+    const m = [{ items: [{ href: '#/home', label: 'Dashboard', icon: 'home' }].concat(has('Documents') ? [{ href: '#/alerts', label: 'Expiry Alerts', icon: 'bell' }] : []) },
+      { group: 'Daily Entries', items: trips },
+      { group: 'Maintenance and Assets', items: real('maintenance', '#/maintenance').concat(real('documents', '#/documents'), soon(['tyres', 'batteries'])) },
       { group: 'Drivers', items: soon(['ot'].concat(isAdmin() ? ['salary'] : [], ['accidents', 'discipline'])) }];
     if (isAdmin()) m.push({ group: 'Uploads', items: [{ href: '#/upload', label: 'Upload Data', icon: 'upload' }].concat(soon(['fastag'])) });
     if (canView()) {
-      m.push({ group: 'Reports', items: [{ href: '#/trips/running', label: 'Running KM', icon: 'chart' }, { href: '#/trips/missed', label: 'Missed KM', icon: 'alert' }, { href: '#/fuel/kmpl', label: 'KMPL', icon: 'fuel' }, { href: '#/fuel/bunks', label: 'Bunk Rates', icon: 'store' }, { href: '#/fuel/rates', label: 'Fuel Price List', icon: 'sheet' }, { href: '#/maintenance/summary', label: 'Maintenance Cost', icon: 'wrench' }].concat(soon(['reports'])) });
+      m.push({ group: 'Reports', items: [{ href: '#/trips/running', label: 'Running KM', icon: 'chart' }, { href: '#/trips/missed', label: 'Missed KM', icon: 'alert' }, { href: '#/fuel/kmpl', label: 'KMPL', icon: 'fuel' }, { href: '#/fuel/bunks', label: 'Bunk Rates', icon: 'store' }, { href: '#/fuel/rates', label: 'Fuel Price List', icon: 'sheet' }, { href: '#/maintenance/summary', label: 'Maintenance Cost', icon: 'wrench' }, { href: '#/checks/report', label: 'Cleaning & Alcohol', icon: 'sparkle' }, { href: '#/halt/summary', label: 'Halt Summary', icon: 'food' }].concat(soon(['reports'])) });
       m.push({ group: 'Masters', items: S.order.filter(t => S.schema[t].group === 'Masters').map(t => ({ href: '#/m/' + t, label: S.schema[t].title, icon: S.schema[t].icon })) });
     }
     if (isAdmin()) m.push({ group: 'Settings and Users', items: [{ href: '#/m/Settings', label: 'App Settings', icon: 'sliders' }].concat(isSuper() ? [{ href: '#/m/Users', label: 'Users', icon: 'users' }] : []) });
@@ -291,15 +292,28 @@
   function setTitle(t, crumb) { $('#pageTitle').textContent = t; $('#crumb').textContent = crumb || ''; document.title = t + ' | Transport'; }
 
   // ------------------------------------------------------------ dashboard
-  function licenceAlerts() {
+  const setting = (k, def) => { const r = (S.data.Settings || []).find(x => x.Key === k); return r && String(r.Value).trim() !== '' ? r.Value : def; };
+  const alertDays = () => ({ orange: Number(setting('DocAlertOrangeDays', 15)) || 15, yellow: Number(setting('DocAlertYellowDays', 30)) || 30 });
+  function licenceAlerts(all) {
+    const lim = alertDays().yellow;
     return (S.data.Drivers || []).filter(d => d.Active !== 'No' && d.LicenceExpiry).map(d => ({ d, n: daysTo(d.LicenceExpiry) }))
-      .filter(x => x.n !== null && x.n <= 30).sort((a, b) => a.n - b.n);
+      .filter(x => x.n !== null && (all || x.n <= lim)).sort((a, b) => a.n - b.n);
+  }
+  // The current document of each active vehicle and type = the one with the latest expiry (a renewal is a new entry).
+  function currentDocs() {
+    const act = new Set((S.data.Vehicles || []).filter(v => v.Active !== 'No').map(v => v.VehicleID)), cur = new Map();
+    (S.data.Documents || []).forEach(d => { if (!act.has(d.VehicleID)) return; const k = d.VehicleID + '|' + d.DocType, o = cur.get(k); if (!o || String(o.ExpiryDate) < String(d.ExpiryDate)) cur.set(k, d); });
+    return [...cur.values()];
+  }
+  function docAlerts(all) {
+    const lim = alertDays().yellow;
+    return currentDocs().map(d => ({ d, n: daysTo(d.ExpiryDate) })).filter(x => x.n !== null && (all || x.n <= lim)).sort((a, b) => a.n - b.n);
   }
   function expiryPill(iso) {
     const n = daysTo(iso); if (n === null) return '<span class="muted">-</span>';
-    const cls = n < 0 ? 'bad' : n <= 15 ? 'warn' : n <= 30 ? 'yellow' : 'good';
-    const txt = n < 0 ? 'Expired ' + (-n) + ' d ago' : n === 0 ? 'Expires today' : n <= 30 ? 'In ' + n + ' days' : fmtDate(iso);
-    return '<span class="pill ' + cls + '" title="' + esc(fmtDate(iso)) + '">' + esc(n <= 30 ? txt : fmtDate(iso)) + '</span>';
+    const a = alertDays(), cls = n < 0 ? 'bad' : n <= a.orange ? 'warn' : n <= a.yellow ? 'yellow' : 'good';
+    const txt = n < 0 ? 'Expired ' + (-n) + ' d ago' : n === 0 ? 'Expires today' : n <= a.yellow ? 'In ' + n + ' days' : fmtDate(iso);
+    return '<span class="pill ' + cls + '" title="' + esc(fmtDate(iso)) + '">' + esc(txt) + '</span>';
   }
   function renderHome() {
     setTitle('Dashboard', 'Otto Transport Management System');
@@ -313,12 +327,14 @@
       ['Vendors', 'store', active('Vendors').length, 'Vendors', 'Maintenance, tyres, batteries'],
       ['Bunks', 'fuel', active('Bunks').length, 'Fuel bunks', (d.FuelRates || []).length ? (d.FuelRates || []).length + ' rates in the price list' : 'Price list not set'],
     ].map(t => '<a class="tile" href="#/m/' + t[0] + '"><span class="tile-ico">' + icon(t[1]) + '</span><span><b>' + fmtNum(t[2]) + '</b><span>' + esc(t[3]) + '</span><small>' + esc(t[4]) + '</small></span></a>').join('') : '';
-    const al = licenceAlerts();
-    const alerts = '<div class="card card-pad"><h3 class="sec-title">' + icon('bell') + 'Licence alerts<small>Expired, within 15 days, within 30 days</small></h3>' +
-      (al.length ? '<div class="table-wrap"><table class="grid"><thead><tr><th>Driver</th><th>Licence no.</th><th>Expiry</th></tr></thead><tbody>' +
-        al.slice(0, 12).map(x => '<tr><td><strong>' + esc(x.d.DriverName) + '</strong> <small class="muted">' + esc(x.d.EmployeeID) + '</small></td><td>' + esc(x.d.LicenceNo || '-') + '</td><td>' + expiryPill(x.d.LicenceExpiry) + '</td></tr>').join('') +
-        '</tbody></table></div>' + (al.length > 12 ? '<p class="muted" style="margin:10px 0 0">+ ' + (al.length - 12) + ' more. See Masters > Drivers.</p>' : '')
-        : '<div class="empty" style="padding:24px">' + icon('check') + '<p>No driver licence expires in the next 30 days.</p></div>') + '<p class="muted" style="font-size:12px;margin:10px 0 0">Vehicle documents (FC, permit, insurance...) join this list in Phase 4.</p></div>';
+    const ad = alertDays(), al = docAlerts().map(x => ({ n: x.n, who: x.d.VehicleNo, what: x.d.DocType + (x.d.DocNo ? ' · ' + x.d.DocNo : ''), exp: x.d.ExpiryDate }))
+      .concat(licenceAlerts().map(x => ({ n: x.n, who: x.d.DriverName, what: 'Driving licence' + (x.d.LicenceNo ? ' · ' + x.d.LicenceNo : ''), exp: x.d.LicenceExpiry }))).sort((a, b) => a.n - b.n);
+    const alerts = '<div class="card card-pad"><h3 class="sec-title">' + icon('bell') + 'Expiry alerts<small>Expired, within ' + ad.orange + ' days, within ' + ad.yellow + ' days</small></h3>' +
+      (al.length ? '<div class="table-wrap"><table class="grid"><thead><tr><th>Vehicle / driver</th><th>Document</th><th>Expiry</th></tr></thead><tbody>' +
+        al.slice(0, 12).map(x => '<tr><td><strong>' + esc(x.who) + '</strong></td><td>' + esc(x.what) + '</td><td>' + expiryPill(x.exp) + '</td></tr>').join('') +
+        '</tbody></table></div>' + (al.length > 12 ? '<p class="muted" style="margin:10px 0 0">+ ' + (al.length - 12) + ' more.</p>' : '')
+        : '<div class="empty" style="padding:24px">' + icon('check') + '<p>No vehicle document or driver licence expires in the next ' + ad.yellow + ' days.</p></div>') +
+      '<p style="margin:10px 0 0"><a class="link" href="#/alerts">See all documents and licences</a></p></div>';
     let setup = '';
     if (isAdmin()) {
       const steps = [
@@ -333,11 +349,11 @@
         '<a class="step' + (s[1] ? ' done' : '') + '" href="' + s[3] + '"><span class="step-dot">' + icon(s[1] ? 'check' : 'chevronRight') + '</span><div><strong>' + esc(s[0]) + '</strong><small>' + esc(s[2]) + '</small></div></a>').join('') + '</div></div>';
     }
     const road = '<div class="card card-pad"><h3 class="sec-title">Build plan<small>Phase by phase</small></h3><ol class="roadmap">' +
-      ['Phase 1 (done): login and roles, masters, Excel upload, copy masters from AppSheet', 'Phase 2 (done): Trips, missed km, running km + old trip sheet', '<strong>Phase 3 (now): Fuel with KMPL, Maintenance + old bills</strong>', 'Phase 4: Bus cleaning, alcohol check, halt allowance, documents and alerts', 'Phase 5: Tyres and batteries, per-vehicle asset view', 'Phase 6: Driver OT, salary upload, FASTag, accidents, discipline', 'Phase 7: Reports, cost per km, scorecard, downloads, email alerts']
+      ['Phase 1 (done): login and roles, masters, Excel upload, copy masters from AppSheet', 'Phase 2 (done): Trips, missed km, running km + old trip sheet', 'Phase 3 (done): Fuel with KMPL, Maintenance + old bills', '<strong>Phase 4 (now): Daily check (cleaning, uniform, alcohol), halt allowance, documents and alerts</strong>', 'Phase 5: Tyres and batteries, per-vehicle asset view', 'Phase 6: Driver OT, salary upload, FASTag, accidents, discipline', 'Phase 7: Reports, cost per km, scorecard, downloads, email alerts']
         .map(t => '<li>' + t + '</li>').join('') + '</ol></div>';
     const can = sc => isAdmin() || u.Screens.includes(sc);
     const heroBtns = (can('Trips') ? '<a class="btn btn-primary" href="#/trips">' + icon('route') + 'New trip</a>' : '') + (can('Fuel') ? '<a class="btn" href="#/fuel">' + icon('fuel') + 'Fuel entry</a>' : '') +
-      (can('Maintenance') ? '<a class="btn" href="#/maintenance">' + icon('wrench') + 'Maintenance bill</a>' : '') + (isAdmin() ? '<a class="btn" href="#/upload">' + icon('upload') + 'Upload data</a>' : '');
+      (can('Bus Cleaning') || can('Alcohol Check') ? '<a class="btn" href="#/checks">' + icon('sparkle') + 'Daily check</a>' : '') + (can('Maintenance') ? '<a class="btn" href="#/maintenance">' + icon('wrench') + 'Maintenance bill</a>' : '') + (isAdmin() ? '<a class="btn" href="#/upload">' + icon('upload') + 'Upload data</a>' : '');
     const mine = role() === 'User' ? (u.Screens.length ? u.Screens.map(s => '<span class="chip">' + esc(s) + '</span>').join('') : '<span class="chip">No entry screens given yet - ask your Super Admin</span>') : '';
     $('#content').innerHTML =
       '<div class="card hero"><div><h2>' + greet + ', ' + esc((u.FullName || u.Username).split(' ')[0]) + '</h2><p>' +
@@ -680,6 +696,49 @@
     return (sel._ss = { sync: label, open, close });
   }
 
+  // ------------------------------------------------------------ file copies (Cloudflare R2)
+  // Opens a stored copy in a new tab. The tab is opened at once (pop-up blockers allow that) and filled when the file arrives.
+  async function openFile(key) {
+    const w = window.open('', '_blank');
+    try {
+      const r = await fetch(API + '/api/files/get?key=' + encodeURIComponent(key), { headers: { Authorization: 'Bearer ' + S.token } });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'The file could not be opened.'); }
+      const url = URL.createObjectURL(await r.blob());
+      if (w) w.location = url; else location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { if (w) w.close(); toast(e.message, true); }
+  }
+  // A "file copy" field: choose a photo or PDF, it is uploaded at once and the field keeps its key.
+  // cur = { key, name } of the saved copy (key may be an old AppSheet file name, shown but not openable).
+  function fileField(kind, cur, label) {
+    const w = document.createElement('div'); w.className = 'field file-field';
+    const st = { key: cur && cur.key ? cur.key : '', name: cur && cur.name ? cur.name : '', changed: false };
+    const draw = () => {
+      const stored = /^(doc|bill)\//.test(st.key);
+      w.innerHTML = '<span>' + esc(label || 'File copy') + '</span>' + (!S.filesOn ? '<small class="muted">File upload is not switched on yet (Cloudflare R2 storage).</small>' :
+        '<div class="file-row">' + (st.key ? (stored ? '<button type="button" class="btn btn-sm" data-open>' + icon('file') + esc(st.name || 'Open copy') + '</button>' : '<span class="muted" title="Old app file, stays in AppSheet">' + esc(st.key.split('/').pop()) + '</span>') +
+          '<button type="button" class="btn btn-ghost btn-sm" data-rm title="Remove the copy">' + icon('x') + '</button>' : '') +
+        '<label class="btn btn-sm">' + icon('upload') + (st.key ? 'Replace' : 'Add photo or PDF') + '<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" hidden></label></div><small class="muted">Photo or PDF, up to 5 MB.</small>');
+      hydrate(w);
+      const o = w.querySelector('[data-open]'); if (o) o.onclick = () => openFile(st.key);
+      const rm = w.querySelector('[data-rm]'); if (rm) rm.onclick = () => { st.key = ''; st.name = ''; st.changed = true; draw(); };
+      const inp = w.querySelector('input[type=file]'); if (inp) inp.onchange = () => { if (inp.files[0]) send(inp.files[0]); };
+    };
+    async function send(file) {
+      const row = w.querySelector('.file-row');
+      if (file.size > 5 * 1024 * 1024) return toast('The file is larger than 5 MB. Please choose a smaller photo or PDF.', true);
+      row.innerHTML = '<span class="muted" style="display:flex;gap:6px;align-items:center">' + icon('loader', 'spin-i') + 'Uploading ' + esc(file.name) + '...</span>';
+      try {
+        const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = () => rej(new Error('The file could not be read.')); fr.readAsDataURL(file); });
+        const r = await api('/api/files/upload', { kind, name: file.name, type: file.type, data });
+        st.key = r.key; st.name = r.name; st.changed = true; toast('File uploaded. Save to keep it.');
+      } catch (e) { toast(e.message, true); }
+      draw();
+    }
+    draw();
+    return { el: w, get: () => st };
+  }
+
   // Side panel for the other screen files: returns the empty form and footer to fill.
   function drawer(kicker, title) {
     $('#drawerKicker').textContent = kicker; $('#drawerTitle').textContent = title;
@@ -692,7 +751,8 @@
   }
 
   // Shared helpers for the other screen files (upload.js and the later phases).
-  const TM = window.TM = { pages: {}, api, S, $, esc, icon, hydrate, toast, dialog, setTitle, store, isAdmin, isSuper, canView, pager, labelCells, loadXlsx, fmtDate, fmtNum, todayIso, splitList, singular, buildNav, route, drawer, role, searchSelect };
+  const TM = window.TM = { pages: {}, api, S, $, esc, icon, hydrate, toast, dialog, setTitle, store, isAdmin, isSuper, canView, pager, labelCells, loadXlsx, fmtDate, fmtNum, todayIso, splitList, singular, buildNav, route, drawer, role, searchSelect,
+    expiryPill, daysTo, alertDays, currentDocs, docAlerts, licenceAlerts, setting, fileField, openFile };
 
   // ------------------------------------------------------------ boot
   hydrate();

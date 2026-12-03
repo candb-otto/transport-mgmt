@@ -384,3 +384,32 @@ table.grid { width: 100%; border-collapse: collapse; }
 .rate-ask { margin-top: 12px; padding: 12px 14px; background: var(--ash-100); border-radius: var(--radius-sm); line-height: 1.5; }
 .rate-ask p { margin: 0 0 6px; }
 .rate-ask p:last-child { margin: 0; }
+
+/* Phase 4: daily check, halt, documents, file copies */
+.trip-form .span-3 { grid-column: span 3; }
+.input.sm, select.input.sm { height: 34px; padding: 0 8px; font-size: 13px; }
+.seg.tog { flex-wrap: nowrap; }
+.seg.tog button { padding: 6px 11px; }
+.seg.tog button.on.pos { background: var(--green-50); color: var(--green); }
+.seg.tog button.on.neg { background: var(--red-50); color: var(--red); }
+.seg.tog button:disabled { cursor: default; opacity: .75; }
+.check-grid td { vertical-align: middle; }
+.check-grid select.input.sm { min-width: 128px; }
+.check-grid input.input.sm { min-width: 110px; }
+.check-grid tr.saved td { background: var(--ash-25); }
+.check-grid tr[hidden] { display: none; }
+.neg-t { color: var(--red); }
+.pay-box { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--navy-50); border-bottom: 1px solid var(--ash-200); }
+.pay-form { display: flex; gap: 8px; flex-wrap: wrap; }
+.pay-form .input { width: 150px; }
+.cell-btn { border: 0; background: none; cursor: pointer; padding: 2px; display: inline-flex; align-items: center; gap: 4px; color: var(--navy-700); }
+.cell-btn.add { color: var(--ash-500); font-size: 12px; font-weight: 600; }
+.cell-btn.add:hover { color: var(--navy-600); }
+.ico.mini { width: 14px; height: 14px; }
+.file-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.alert-tiles .tile { cursor: default; }
+.alert-bad .tile-ico { background: var(--red-50); color: var(--red); }
+.alert-warn .tile-ico { background: var(--amber-50); color: var(--amber); }
+.alert-yellow .tile-ico { background: var(--yellow-50); color: var(--yellow); }
+@media (max-width: 560px) { .trip-form .span-3 { grid-column: 1 / -1; } .pay-form .input { width: 120px; } }
+@media print { .no-print { display: none !important; } }

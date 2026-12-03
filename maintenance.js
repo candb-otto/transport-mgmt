@@ -90,11 +90,12 @@
     const card = $('#mFormCard'); if (!card) return;
     card.innerHTML = '<h3 class="sec-title">' + icon('plus') + 'New maintenance bill<small>Choose "ALL VEHICLES" for a common bill</small></h3>' +
       '<form id="mForm" class="trip-form" novalidate autocomplete="off">' + fields(keep || {}, false) +
-      '<p class="muted span-all" style="font-size:12px;margin:0">Bill photo upload comes in a later step.</p>' +
+      '<div class="span-2" id="mFile"></div>' +
       '<div class="form-error span-all" id="mErr" hidden></div>' +
       '<div class="span-all trip-actions"><button class="btn btn-primary" type="submit" id="mSave">' + icon('check') + 'Save bill</button><button class="btn btn-ghost" type="button" id="mClear">Clear</button></div></form>';
     const f = $('#mForm');
     wire(f);
+    M.file = TM.fileField('bill', null, 'Bill photo'); $('#mFile').appendChild(M.file.el);
     $('#mClear').onclick = () => drawForm({ Date: f.Date.value });
     f.onsubmit = ev => { ev.preventDefault(); save(f, false); };
     f.VehicleID.parentNode.querySelector('.ss-btn').focus();
@@ -103,6 +104,7 @@
     const err = $('#mErr'), b = $('#mSave');
     err.hidden = true;
     const row = rowOf(f);
+    if (M.file && M.file.get().key) row.BillFile = M.file.get().key;
     const miss = [['Date', 'date'], ['VehicleID', 'vehicle'], ['VendorID', 'vendor'], ['Description', 'description']].filter(x => String(row[x[0]]).trim() === '').map(x => x[1]);
     if (String(row.TotalAmount).trim() === '') miss.push('bill total');
     if (row.VehicleID !== ALL && String(row.OdometerKM).trim() === '') miss.push('odometer km');
@@ -175,12 +177,13 @@
       const head = '<tr><th>Date</th><th>Vehicle</th><th>Vendor</th><th>Bill no</th><th>Description</th><th class="num">Spare</th><th class="num">Labour</th><th class="num">Total</th><th>Bill ID</th></tr>';
       const body = r.rows.map(x => '<tr class="' + (isAdmin() ? 'click' : '') + '" data-id="' + esc(x.MaintID) + '"><td class="key-cell">' + esc(fmtDate(x.Date)) + '</td><td>' + vcell(x) + '</td><td>' + esc(x.VendorName || '-') + (x.WorkLocation && x.WorkLocation !== 'Internal' ? '<br><small class="muted">' + esc(x.WorkLocation) + '</small>' : '') + '</td>' +
         '<td>' + esc(x.BillNo || '-') + '</td><td>' + esc(x.Description) + (x.Remarks ? '<br><small class="muted">' + esc(x.Remarks) + '</small>' : '') + '</td><td class="num">' + rs(x.SpareAmount || null) + '</td><td class="num">' + rs(x.LabourAmount || null) + '</td><td class="num"><b>' + rs(x.TotalAmount) + '</b></td>' +
-        '<td class="id-cell">' + esc(x.MaintID) + (x.Source === 'AppSheet' ? '<br><small>old app</small>' : x.Source === 'Excel' ? '<br><small>Excel</small>' : '') + '</td></tr>').join('');
+        '<td class="id-cell">' + (/^bill\/./.test(x.BillFile || '') ? '<button type="button" class="btn btn-sm" data-open="' + esc(x.BillFile) + '" title="Open the bill photo">' + icon('file') + '</button> ' : '') + esc(x.MaintID) + (x.Source === 'AppSheet' ? '<br><small>old app</small>' : x.Source === 'Excel' ? '<br><small>Excel</small>' : '') + '</td></tr>').join('');
       box.innerHTML = '<div class="sum-bar"><span><b>' + fmtNum(r.total) + '</b> bill' + (r.total === 1 ? '' : 's') + '</span><span>Spare <b>' + rs(r.spare) + '</b></span><span>Labour <b>' + rs(r.labour) + '</b></span><span>Total <b>' + rs(r.amount) + '</b></span><span class="muted">' + (st.month ? TM.monthName(st.month) : 'All months') + ' · ' + fmtNum(r.allRows) + ' bills in the sheet</span></div>' +
         (r.rows.length ? '<div class="table-wrap"><table class="grid cards"><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' + TM.pager(r.page, r.pages, r.total, r.total)
           : '<div class="empty">' + icon('wrench') + '<p>No bills match these filters.</p></div>');
       TM.labelCells(box);
       box.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { st.page = Number(b.dataset.page); loadList(); });
+      box.querySelectorAll('[data-open]').forEach(b => b.onclick = e => { e.stopPropagation(); TM.openFile(b.dataset.open); });
       if (isAdmin()) box.querySelectorAll('tbody tr[data-id]').forEach(tr => tr.onclick = () => { const x = r.rows.find(y => y.MaintID === tr.dataset.id); if (x) edit(x); });
     } catch (e) { if (seq === seqNo && $('#mBody')) box.innerHTML = '<div class="empty">' + icon('alert') + '<p>' + esc(e.message) + '</p></div>'; }
   }
@@ -197,16 +200,18 @@
 
   function edit(x) {
     const d = TM.drawer('Bill · ' + x.MaintID + (x.Source === 'AppSheet' ? ' · old app' : ''), (x.VehicleNo || '-') + ' · ' + fmtDate(x.Date));
-    d.form.innerHTML = '<div class="grid-2 tight">' + fields(x, true) + '</div>' +
+    d.form.innerHTML = '<div class="grid-2 tight">' + fields(x, true) + '</div><div id="eFile"></div>' +
       '<div class="audit"><span>Entered by ' + esc(x.CreatedBy || '-') + (x.CreatedAt ? ' on ' + esc(x.CreatedAt) : '') + '</span>' + (x.UpdatedAt ? '<span>Last changed by ' + esc(x.UpdatedBy) + ' on ' + esc(x.UpdatedAt) + '</span>' : '') +
-      (x.BillFile ? '<span>Old app file: ' + esc(x.BillFile) + ' (stays in AppSheet)</span>' : '') + '</div><div class="form-error" id="eErr" hidden></div>';
+      (x.BillFile && !/^bill\/./.test(x.BillFile) ? '<span>Old app file: ' + esc(x.BillFile) + ' (stays in AppSheet)</span>' : '') + '</div><div class="form-error" id="eErr" hidden></div>';
     d.foot.innerHTML = '<button class="btn btn-ghost btn-danger" type="button" id="eDel">' + icon('x') + 'Delete</button><span class="grow"></span><button class="btn" type="button" id="eCancel">Cancel</button><button class="btn btn-primary" type="button" id="eSave">' + icon('check') + 'Save</button>';
     const f = d.form;
     wire(f);
+    const ef = TM.fileField('bill', { key: /^bill\/./.test(x.BillFile || '') ? x.BillFile : '', name: 'Bill photo' }, 'Bill photo'); $('#eFile').appendChild(ef.el);
     $('#eCancel').onclick = d.close;
     const go = async confirm => {
       const err = $('#eErr'); err.hidden = true;
-      try { await api('/api/maint/save', { row: Object.assign(rowOf(f), { MaintID: x.MaintID }), confirm }); d.close(); toast('Saved ' + x.MaintID + '.'); loadList(); }
+      const row = Object.assign(rowOf(f), { MaintID: x.MaintID }); if (ef.get().changed) row.BillFile = ef.get().key;
+      try { await api('/api/maint/save', { row, confirm }); d.close(); toast('Saved ' + x.MaintID + '.'); loadList(); }
       catch (e) { if (e.code === 'CONFIRM') return TM.confirmBox(e.message, () => go(true)); err.textContent = e.message; err.hidden = false; }
     };
     $('#eSave').onclick = () => go(false);
